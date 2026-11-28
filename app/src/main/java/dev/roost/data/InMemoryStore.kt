@@ -29,6 +29,15 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
 
     override suspend fun conversationById(id: String): Conversation? = conversations[id]
 
+    private fun findConversationByKeyLocked(participantKey: String): Conversation? =
+        conversations.values.firstOrNull { it.participantKey == participantKey }
+
+    private fun findByIdempotencyKeyLocked(conversationId: String, key: String): Message? =
+        messages.values.firstOrNull { it.conversationId == conversationId && it.idempotencyKey == key }
+
+    private fun findByProviderIdLocked(conversationId: String, providerId: String): Message? =
+        messages.values.firstOrNull { it.conversationId == conversationId && it.providerId == providerId }
+
     override suspend fun findOrCreateConversation(
         participantKey: String,
         addresses: List<String>,
@@ -36,7 +45,7 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
     ): Conversation {
         // Atomic with respect to concurrent callers for the same key.
         synchronized(conversations) {
-            conversationByKey(participantKey)?.let { return it }
+            findConversationByKeyLocked(participantKey)?.let { return it }
             val id = Ulid.generate(now)
             val created = Conversation(
                 id = id,
@@ -71,10 +80,10 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
         synchronized(messages) {
             // Idempotency: same key in the same conversation returns the original.
             message.idempotencyKey?.let { key ->
-                messageByIdempotencyKey(message.conversationId, key)?.let { return it }
+                findByIdempotencyKeyLocked(message.conversationId, key)?.let { return it }
             }
             message.providerId?.let { provider ->
-                messageByProviderId(message.conversationId, provider)?.let { return it }
+                findByProviderIdLocked(message.conversationId, provider)?.let { return it }
             }
             messages[message.id] = message
             conversations[message.conversationId]?.let { conv ->
