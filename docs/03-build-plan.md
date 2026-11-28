@@ -47,7 +47,7 @@ status screen.
 2. Gradle wrapper 8.x, AGP 8.7.x, Kotlin 2.2.x, version catalog, `minSdk 29`, `targetSdk 33`,
    `compileSdk 34` (compile against 34 is fine while targeting 33; verify the S20 build).
 3. Manifest with the **complete role declaration from day one**: `SMS_DELIVER`, `WAP_PUSH_DELIVER`,
-   `SENDTO` + `always-finish`, `RESPOND_VIA_MESSAGE`, `BROADCAST_SMS`, `BROADCAST_WAP_PUSH`,
+   `SENDTO`, `RESPOND_VIA_MESSAGE`, `BROADCAST_SMS`, `BROADCAST_WAP_PUSH`,
    `SEND_SMS`, `RECEIVE_SMS`, `READ_SMS`, `RECEIVE_MMS`, `RECEIVE_WAP_PUSH`, `READ_PHONE_STATE`,
    `READ_PHONE_NUMBERS`, `INTERNET`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`,
    `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`,

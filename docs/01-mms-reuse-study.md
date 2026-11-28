@@ -191,16 +191,18 @@ implemented"* and drops the message. No MMSC fetch. Effectively SMS-only in prac
 
 ### 2.4 Why nobody can hold the role — the manifest test
 
-A manifest must declare **all** of the following to be eligible for `android.app.role.SMS`
-(Android 4.4+ behaviour, still true on 16):
+A manifest must declare **all** of the following to be eligible for `android.app.role.SMS`. This is
+the set given in the Android Developers Blog "Getting Your SMS Apps Ready for KitKat" (2013), which
+remains the authoritative description:
 
 1. a receiver for `SMS_DELIVER` requiring `BROADCAST_SMS`;
 2. a receiver for `WAP_PUSH_DELIVER` with MIME `application/vnd.wap.mms-message` requiring
    `BROADCAST_WAP_PUSH`;
 3. an activity for `ACTION_SENDTO` with `sms:`, `smsto:`, `mms:`, `mmsto:` data;
-4. a `Service` for `ACTION_RESPOND_VIA_MESSAGE` requiring `SEND_RESPOND_VIA_MESSAGE`;
-5. the `SENDTO` activity must declare `android:always-finish` (the CDD requirement that lets the
-   system kill it after a reply).
+4. a `Service` for `ACTION_RESPOND_VIA_MESSAGE` requiring `SEND_RESPOND_VIA_MESSAGE`.
+
+There is **no `always-finish` requirement**. An earlier draft of this document claimed one; that was
+wrong — there is no such manifest attribute, and AAPT rejects it outright.
 
 Verified by grep:
 
@@ -209,14 +211,13 @@ Verified by grep:
 | `SMS_DELIVER` receiver | ❌ absent | ✅ `SmsReceiver` |
 | `WAP_PUSH_DELIVER` receiver | ❌ absent (it uses `WAP_PUSH_RECEIVED`) | ✅ `MmsReceiver` |
 | `SENDTO` activity | ❌ absent | ✅ `MainActivity` |
-| `always-finish` | ❌ absent | ❌ **absent** |
 | `RESPOND_VIA_MESSAGE` service | ❌ absent | 🟡 declared, but `OnStartCommand` is an empty stub |
 
-LibreSMS is *close* (4 of 5, with a stub service and no `always-finish`) — which explains why its
-README tells users to set it as the default app and why it then misbehaves. The gateway cannot be
-granted the role at all.
+LibreSMS is *close* (all four declared, with a stub service) — which explains why its README tells
+users to set it as the default app, and why it then misbehaves once it has the role. The gateway
+cannot be granted the role at all.
 
-**This is the single most important manifest finding of Phase 0/1.** Our app must declare all five
+**This is the single most important manifest finding of Phase 0/1.** Our app must declare all four
 from day one, or MMS receive is impossible by construction.
 
 ---
@@ -348,8 +349,8 @@ WAP_PUSH_DELIVER (default SMS app only)
   → status=complete, emit SSE event + optional webhook
 ```
 
-**Role:** declare all five role-qualifying components from the first commit (`SMS_DELIVER`,
-`WAP_PUSH_DELIVER`, `SENDTO` + `always-finish`, `RESPOND_VIA_MESSAGE`, plus `BROADCAST_SMS` /
+**Role:** declare all four role-qualifying components from the first commit (`SMS_DELIVER`,
+`WAP_PUSH_DELIVER`, `SENDTO`, `RESPOND_VIA_MESSAGE`, plus `BROADCAST_SMS` /
 `BROADCAST_WAP_PUSH` permissions). Request the role **before** requesting `READ_SMS`/`RECEIVE_SMS`
 (the platform requires that ordering). Handle role loss.
 
