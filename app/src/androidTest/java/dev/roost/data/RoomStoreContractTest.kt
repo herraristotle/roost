@@ -6,6 +6,7 @@ import dev.roost.data.db.DatabaseFactory
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import kotlinx.coroutines.test.runTest
 import org.junit.runner.RunWith
 
 /**

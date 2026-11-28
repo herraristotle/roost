@@ -29,13 +29,13 @@ class RoomStore(database: RoostDatabase) : RoostStore {
     private val attachments: AttachmentDao = database.attachmentDao()
     private val db: RoostDatabase = database
 
-    override fun conversationByKey(participantKey: String): Conversation? =
+    override suspend fun conversationByKey(participantKey: String): Conversation? =
         conversations.byParticipantKey(participantKey)?.toDomain()
 
-    override fun conversationById(id: String): Conversation? =
+    override suspend fun conversationById(id: String): Conversation? =
         conversations.byId(id)?.toDomain()
 
-    override fun findOrCreateConversation(
+    override suspend fun findOrCreateConversation(
         participantKey: String,
         addresses: List<String>,
         now: Long,
@@ -55,7 +55,7 @@ class RoomStore(database: RoostDatabase) : RoostStore {
         }.toDomain()
     }
 
-    override fun updateConversation(conversation: Conversation) {
+    override suspend fun updateConversation(conversation: Conversation) {
         conversations.update(
             id = conversation.id,
             title = conversation.title,
@@ -66,15 +66,15 @@ class RoomStore(database: RoostDatabase) : RoostStore {
         )
     }
 
-    override fun conversations(limit: Int, cursor: String?): List<Conversation> {
+    override suspend fun conversations(limit: Int, cursor: String?): List<Conversation> {
         val cursorAt = cursor?.let { conversations.byId(it)?.lastMessageAt } ?: Long.MAX_VALUE
         return conversations.page(limit, cursor, cursorAt).map { it.toDomain() }
     }
 
-    override fun nextSeq(conversationId: String): Long =
+    override suspend fun nextSeq(conversationId: String): Long =
         (messages.maxSeq(conversationId) ?: 0L) + 1
 
-    override fun insertMessage(message: Message): Message {
+    override suspend fun insertMessage(message: Message): Message {
         // Idempotency: a replayed request returns the original row rather than
         // throwing on the unique index.
         message.idempotencyKey?.let { key ->
@@ -96,15 +96,15 @@ class RoomStore(database: RoostDatabase) : RoostStore {
         return inserted.toDomain()
     }
 
-    override fun messageById(id: String): Message? = messages.byId(id)?.toDomain()
+    override suspend fun messageById(id: String): Message? = messages.byId(id)?.toDomain()
 
-    override fun messageByIdempotencyKey(conversationId: String, key: String): Message? =
+    override suspend fun messageByIdempotencyKey(conversationId: String, key: String): Message? =
         messages.byIdempotencyKey(conversationId, key)?.toDomain()
 
-    override fun messageByProviderId(conversationId: String, providerId: String): Message? =
+    override suspend fun messageByProviderId(conversationId: String, providerId: String): Message? =
         messages.byProviderId(conversationId, providerId)?.toDomain()
 
-    override fun updateMessageStatus(
+    override suspend fun updateMessageStatus(
         id: String,
         status: MessageStatus,
         errorCode: String?,
@@ -120,31 +120,31 @@ class RoomStore(database: RoostDatabase) : RoostStore {
         return messages.byId(id)?.toDomain()
     }
 
-    override fun messages(
+    override suspend fun messages(
         conversationId: String,
         limit: Int,
         beforeSeq: Long?,
         afterSeq: Long?,
     ): List<Message> = messages.page(conversationId, limit, beforeSeq, afterSeq).map { it.toDomain() }
 
-    override fun pendingOutbound(limit: Int, now: Long): List<Message> =
+    override suspend fun pendingOutbound(limit: Int, now: Long): List<Message> =
         messages.pendingOutbound(limit, now).map { it.toDomain() }
 
-    override fun recordAttempt(id: String, nextAttemptAt: Long, now: Long): Message? {
+    override suspend fun recordAttempt(id: String, nextAttemptAt: Long, now: Long): Message? {
         messages.bumpAttempt(id, nextAttemptAt, now)
         return messages.byId(id)?.toDomain()
     }
 
-    override fun insertAttachment(attachment: StoredAttachment) {
+    override suspend fun insertAttachment(attachment: StoredAttachment) {
         attachments.insert(attachment.toEntity())
     }
 
-    override fun attachmentsFor(messageId: String): List<StoredAttachment> =
+    override suspend fun attachmentsFor(messageId: String): List<StoredAttachment> =
         attachments.forMessage(messageId).map { it.toDomain() }
 
-    override fun countMessages(conversationId: String): Int = messages.count(conversationId)
+    override suspend fun countMessages(conversationId: String): Int = messages.count(conversationId)
 
-    override fun conversationOf(messageId: String): Conversation? =
+    override suspend fun conversationOf(messageId: String): Conversation? =
         messages.byId(messageId)?.let { conversations.byId(it.conversationId)?.toDomain() }
 }
 

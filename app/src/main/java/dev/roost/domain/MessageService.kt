@@ -26,7 +26,7 @@ class MessageService(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
-    fun send(
+    suspend fun send(
         recipients: List<String>,
         body: String?,
         subject: String? = null,
@@ -80,7 +80,7 @@ class MessageService(
      * Records an inbound message. Identity is the provider id, so a re-delivered
      * broadcast or a repeated content-observer sweep cannot duplicate a message.
      */
-    fun receive(
+    suspend fun receive(
         sender: String,
         body: String?,
         subject: String? = null,
@@ -115,7 +115,7 @@ class MessageService(
         return store.insertMessage(message)
     }
 
-    fun conversationMessages(
+    suspend fun conversationMessages(
         conversationId: String,
         limit: Int = 50,
         beforeSeq: Long? = null,

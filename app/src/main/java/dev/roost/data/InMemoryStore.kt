@@ -24,12 +24,12 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
     private val seqCounters = ConcurrentHashMap<String, AtomicLong>()
     private val attachments = ConcurrentHashMap<String, MutableList<StoredAttachment>>()
 
-    override fun conversationByKey(participantKey: String): Conversation? =
+    override suspend fun conversationByKey(participantKey: String): Conversation? =
         conversations.values.firstOrNull { it.participantKey == participantKey }
 
-    override fun conversationById(id: String): Conversation? = conversations[id]
+    override suspend fun conversationById(id: String): Conversation? = conversations[id]
 
-    override fun findOrCreateConversation(
+    override suspend fun findOrCreateConversation(
         participantKey: String,
         addresses: List<String>,
         now: Long,
@@ -54,20 +54,20 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
         }
     }
 
-    override fun updateConversation(conversation: Conversation) {
+    override suspend fun updateConversation(conversation: Conversation) {
         conversations[conversation.id] = conversation
     }
 
-    override fun conversations(limit: Int, cursor: String?): List<Conversation> =
+    override suspend fun conversations(limit: Int, cursor: String?): List<Conversation> =
         conversations.values
             .sortedWith(compareByDescending<Conversation> { it.lastMessageAt }.thenByDescending { it.id })
             .let { list -> if (cursor == null) list else list.filter { it.id < cursor } }
             .take(limit)
 
-    override fun nextSeq(conversationId: String): Long =
+    override suspend fun nextSeq(conversationId: String): Long =
         seqCounters.getOrPut(conversationId) { AtomicLong(0) }.incrementAndGet()
 
-    override fun insertMessage(message: Message): Message {
+    override suspend fun insertMessage(message: Message): Message {
         synchronized(messages) {
             // Idempotency: same key in the same conversation returns the original.
             message.idempotencyKey?.let { key ->
@@ -88,15 +88,15 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
         }
     }
 
-    override fun messageById(id: String): Message? = messages[id]
+    override suspend fun messageById(id: String): Message? = messages[id]
 
-    override fun messageByIdempotencyKey(conversationId: String, key: String): Message? =
+    override suspend fun messageByIdempotencyKey(conversationId: String, key: String): Message? =
         messages.values.firstOrNull { it.conversationId == conversationId && it.idempotencyKey == key }
 
-    override fun messageByProviderId(conversationId: String, providerId: String): Message? =
+    override suspend fun messageByProviderId(conversationId: String, providerId: String): Message? =
         messages.values.firstOrNull { it.conversationId == conversationId && it.providerId == providerId }
 
-    override fun updateMessageStatus(
+    override suspend fun updateMessageStatus(
         id: String,
         status: MessageStatus,
         errorCode: String?,
@@ -109,7 +109,7 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
         updated
     }
 
-    override fun messages(
+    override suspend fun messages(
         conversationId: String,
         limit: Int,
         beforeSeq: Long?,
@@ -121,12 +121,12 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
         .sortedBy { it.seq }
         .take(limit)
 
-    override fun pendingOutbound(limit: Int, now: Long): List<Message> = messages.values
+    override suspend fun pendingOutbound(limit: Int, now: Long): List<Message> = messages.values
         .filter { it.status == MessageStatus.QUEUED && it.nextAttemptAt <= now }
         .sortedWith(compareBy<Message> { it.createdAt }.thenBy { it.seq })
         .take(limit)
 
-    override fun recordAttempt(id: String, nextAttemptAt: Long, now: Long): Message? =
+    override suspend fun recordAttempt(id: String, nextAttemptAt: Long, now: Long): Message? =
         synchronized(messages) {
             val current = messages[id] ?: return null
             val updated = current.copy(
@@ -138,16 +138,16 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
             updated
         }
 
-    override fun insertAttachment(attachment: StoredAttachment) {
+    override suspend fun insertAttachment(attachment: StoredAttachment) {
         attachments.getOrPut(attachment.messageId) { mutableListOf() }.add(attachment)
     }
 
-    override fun attachmentsFor(messageId: String): List<StoredAttachment> =
+    override suspend fun attachmentsFor(messageId: String): List<StoredAttachment> =
         attachments[messageId]?.toList() ?: emptyList()
 
-    override fun countMessages(conversationId: String): Int =
+    override suspend fun countMessages(conversationId: String): Int =
         messages.values.count { it.conversationId == conversationId }
 
-    override fun conversationOf(messageId: String): Conversation? =
+    override suspend fun conversationOf(messageId: String): Conversation? =
         messages[messageId]?.let { conversations[it.conversationId] }
 }

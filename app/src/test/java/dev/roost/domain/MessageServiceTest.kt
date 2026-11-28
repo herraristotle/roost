@@ -2,6 +2,7 @@ package dev.roost.domain
 
 import dev.roost.data.InMemoryStore
 import kotlin.test.Test
+import kotlinx.coroutines.test.runTest
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -16,7 +17,7 @@ class MessageServiceTest {
         MessageService(store, clock) to store
 
     @Test
-    fun `send creates a queued message with seq 1`() {
+    fun `send creates a queued message with seq 1`() = runTest {
         val (svc, _) = service()
         val result = svc.send(listOf(peer), "hello", selfAddress = self)
         val created = assertIs<SendResult.Created>(result)
@@ -27,7 +28,7 @@ class MessageServiceTest {
     }
 
     @Test
-    fun `sending to the same peer reuses the conversation`() {
+    fun `sending to the same peer reuses the conversation`() = runTest {
         val (svc, store) = service()
         val a = assertIs<SendResult.Created>(svc.send(listOf(peer), "one", selfAddress = self))
         val b = assertIs<SendResult.Created>(svc.send(listOf(peer), "two", selfAddress = self))
@@ -38,7 +39,7 @@ class MessageServiceTest {
     }
 
     @Test
-    fun `recipient order does not create a second conversation`() {
+    fun `recipient order does not create a second conversation`() = runTest {
         val (svc, _) = service()
         val other = "+15559990000"
         val a = assertIs<SendResult.Created>(svc.send(listOf(peer, other), "hi", selfAddress = self))
@@ -47,7 +48,7 @@ class MessageServiceTest {
     }
 
     @Test
-    fun `idempotency key returns the original and sends nothing new`() {
+    fun `idempotency key returns the original and sends nothing new`() = runTest {
         val (svc, store) = service()
         val first = assertIs<SendResult.Created>(
             svc.send(listOf(peer), "hello", idempotencyKey = "k1", selfAddress = self),
@@ -60,7 +61,7 @@ class MessageServiceTest {
     }
 
     @Test
-    fun `different idempotency keys create different messages`() {
+    fun `different idempotency keys create different messages`() = runTest {
         val (svc, _) = service()
         val a = assertIs<SendResult.Created>(svc.send(listOf(peer), "x", idempotencyKey = "k1", selfAddress = self))
         val b = assertIs<SendResult.Created>(svc.send(listOf(peer), "y", idempotencyKey = "k2", selfAddress = self))
@@ -68,7 +69,7 @@ class MessageServiceTest {
     }
 
     @Test
-    fun `attachments make it an MMS`() {
+    fun `attachments make it an MMS`() = runTest {
         val (svc, _) = service()
         val result = assertIs<SendResult.Created>(
             svc.send(
@@ -82,21 +83,21 @@ class MessageServiceTest {
     }
 
     @Test
-    fun `empty message is rejected`() {
+    fun `empty message is rejected`() = runTest {
         val (svc, _) = service()
         val result = assertIs<SendResult.Rejected>(svc.send(listOf(peer), "   ", selfAddress = self))
         assertEquals("empty_message", result.code)
     }
 
     @Test
-    fun `no recipients is rejected`() {
+    fun `no recipients is rejected`() = runTest {
         val (svc, _) = service()
         val result = assertIs<SendResult.Rejected>(svc.send(emptyList(), "hi", selfAddress = self))
         assertEquals("invalid_recipients", result.code)
     }
 
     @Test
-    fun `receive is deduped by provider id`() {
+    fun `receive is deduped by provider id`() = runTest {
         val (svc, store) = service()
         val first = svc.receive("+15551230000", "hi", providerId = "sms-42", selfAddress = self)
         val second = svc.receive("+15551230000", "hi", providerId = "sms-42", selfAddress = self)
@@ -105,7 +106,7 @@ class MessageServiceTest {
     }
 
     @Test
-    fun `inbound and outbound to the same peer share a conversation`() {
+    fun `inbound and outbound to the same peer share a conversation`() = runTest {
         val (svc, _) = service()
         val out = assertIs<SendResult.Created>(svc.send(listOf(peer), "hi", selfAddress = self))
         val inbound = svc.receive(peer, "hey", providerId = "sms-1", selfAddress = self)
@@ -113,7 +114,7 @@ class MessageServiceTest {
     }
 
     @Test
-    fun `inbound from a different peer is a different conversation`() {
+    fun `inbound from a different peer is a different conversation`() = runTest {
         val (svc, _) = service()
         val a = svc.receive("+15551110000", "hi", providerId = "sms-1", selfAddress = self)
         val b = svc.receive("+15552220000", "hi", providerId = "sms-2", selfAddress = self)
@@ -121,7 +122,7 @@ class MessageServiceTest {
     }
 
     @Test
-    fun `seq is monotonic across mixed directions`() {
+    fun `seq is monotonic across mixed directions`() = runTest {
         val (svc, _) = service()
         val a = assertIs<SendResult.Created>(svc.send(listOf(peer), "1", selfAddress = self))
         val b = svc.receive(peer, "2", providerId = "sms-1", selfAddress = self)!!

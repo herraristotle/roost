@@ -31,7 +31,7 @@ class SendWorker(
         val skipped: Int,
     )
 
-    fun drain(limit: Int = 20): Report {
+    suspend fun drain(limit: Int = 20): Report {
         if (!telephony.isDefaultSmsApp()) {
             // Without the role we cannot send. Leave everything queued rather
             // than burning retry budget.

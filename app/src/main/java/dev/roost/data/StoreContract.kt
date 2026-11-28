@@ -68,7 +68,7 @@ object StoreContract {
     )
 
     /** Runs the whole contract. Throws [Failure] on the first violation. */
-    fun run(store: RoostStore) {
+    suspend fun run(store: RoostStore) {
         findOrCreateIsIdempotent(store)
         seqIsMonotonic(store)
         idempotencyKeyDeduplicates(store)
@@ -82,14 +82,14 @@ object StoreContract {
         cascadeDeleteRemovesMessages(store)
     }
 
-    private fun findOrCreateIsIdempotent(store: RoostStore) {
+    private suspend fun findOrCreateIsIdempotent(store: RoostStore) {
         val a = store.findOrCreateConversation("k1", listOf("+15550001", "+15550002"), 1_000L)
         val b = store.findOrCreateConversation("k1", listOf("+15550001", "+15550002"), 2_000L)
         eq(a.id, b.id, "same participant key must return the same conversation")
         eq(a.addresses, b.addresses, "addresses must round-trip")
     }
 
-    private fun seqIsMonotonic(store: RoostStore) {
+    private suspend fun seqIsMonotonic(store: RoostStore) {
         val c = store.findOrCreateConversation("seq", listOf("+15551000"), 1_000L)
         val m1 = store.insertMessage(message(c.id, seq = 0, createdAt = 1_000L))
         val m2 = store.insertMessage(message(c.id, seq = 0, createdAt = 2_000L))
@@ -97,7 +97,7 @@ object StoreContract {
         eq(listOf(1L, 2L, 3L), listOf(m1.seq, m2.seq, m3.seq), "seq must be allocated in order")
     }
 
-    private fun idempotencyKeyDeduplicates(store: RoostStore) {
+    private suspend fun idempotencyKeyDeduplicates(store: RoostStore) {
         val c = store.findOrCreateConversation("idem", listOf("+15552000"), 1_000L)
         val first = store.insertMessage(message(c.id, 0, idempotencyKey = "k1"))
         val second = store.insertMessage(message(c.id, 0, idempotencyKey = "k1", body = "different"))
@@ -106,7 +106,7 @@ object StoreContract {
         eq(1, store.countMessages(c.id), "only one message must exist")
     }
 
-    private fun providerIdDeduplicates(store: RoostStore) {
+    private suspend fun providerIdDeduplicates(store: RoostStore) {
         val c = store.findOrCreateConversation("prov", listOf("+15553000"), 1_000L)
         val inbound = message(
             c.id, 0,
@@ -120,7 +120,7 @@ object StoreContract {
         eq(1, store.countMessages(c.id), "only one message must exist")
     }
 
-    private fun messagesAreOrdered(store: RoostStore) {
+    private suspend fun messagesAreOrdered(store: RoostStore) {
         val c = store.findOrCreateConversation("order", listOf("+15554000"), 1_000L)
         repeat(5) { i ->
             store.insertMessage(message(c.id, 0, body = "m$i", createdAt = 1_000L + i))
@@ -130,7 +130,7 @@ object StoreContract {
         eq(listOf("m0", "m1", "m2", "m3", "m4"), page.map { it.body }, "bodies must follow order")
     }
 
-    private fun pendingOutboundRespectsBackoff(store: RoostStore) {
+    private suspend fun pendingOutboundRespectsBackoff(store: RoostStore) {
         val c = store.findOrCreateConversation("backoff", listOf("+15555000"), 1_000L)
         val ready = store.insertMessage(message(c.id, 0, body = "ready", createdAt = 1_000L))
         val delayed = store.insertMessage(message(c.id, 0, body = "delayed", createdAt = 1_000L))
@@ -140,7 +140,7 @@ object StoreContract {
         eq(listOf(ready.id), pending.map { it.id }, "a message inside its backoff must not be eligible")
     }
 
-    private fun statusTransitionsAreEnforced(store: RoostStore) {
+    private suspend fun statusTransitionsAreEnforced(store: RoostStore) {
         val c = store.findOrCreateConversation("status", listOf("+15556000"), 1_000L)
         val m = store.insertMessage(message(c.id, 0))
         store.updateMessageStatus(m.id, MessageStatus.SENDING, null, 2_000L)
@@ -154,7 +154,7 @@ object StoreContract {
         }
     }
 
-    private fun attachmentsRoundTrip(store: RoostStore) {
+    private suspend fun attachmentsRoundTrip(store: RoostStore) {
         val c = store.findOrCreateConversation("attach", listOf("+15557000"), 1_000L)
         val m = store.insertMessage(message(c.id, 0, kind = MessageKind.MMS))
         store.insertAttachment(
@@ -175,7 +175,7 @@ object StoreContract {
         eq("/tmp/a.jpg", got.single().localPath, "path must round-trip")
     }
 
-    private fun unreadCountTracksInbound(store: RoostStore) {
+    private suspend fun unreadCountTracksInbound(store: RoostStore) {
         val c = store.findOrCreateConversation("unread", listOf("+15558000"), 1_000L)
         store.insertMessage(
             message(c.id, 0, direction = Direction.IN, status = MessageStatus.RECEIVED, providerId = "p1"),
@@ -189,7 +189,7 @@ object StoreContract {
         eq(3L, conv.lastSeq, "lastSeq must track the newest message")
     }
 
-    private fun conversationsPageNewestFirst(store: RoostStore) {
+    private suspend fun conversationsPageNewestFirst(store: RoostStore) {
         val a = store.findOrCreateConversation("pageA", listOf("+15559001"), 1_000L)
         store.insertMessage(message(a.id, 0, createdAt = 1_000L))
         val b = store.findOrCreateConversation("pageB", listOf("+15559002"), 1_000L)
@@ -200,7 +200,7 @@ object StoreContract {
         eq(b.id, page.first().id, "the most recently active conversation must come first")
     }
 
-    private fun cascadeDeleteRemovesMessages(store: RoostStore) {
+    private suspend fun cascadeDeleteRemovesMessages(store: RoostStore) {
         // Only meaningful for a real database; the in-memory store has no delete
         // API, so this is a no-op there and asserted in the instrumented suite.
         check(store.countMessages("nonexistent") == 0) { "counting a missing conversation must be 0" }

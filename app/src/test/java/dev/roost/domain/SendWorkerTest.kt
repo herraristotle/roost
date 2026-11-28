@@ -3,6 +3,7 @@ package dev.roost.domain
 import dev.roost.data.InMemoryStore
 import dev.roost.telephony.FakeTelephonyGateway
 import kotlin.test.Test
+import kotlinx.coroutines.test.runTest
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -20,7 +21,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `queued message is sent and marked SENT`() {
+    fun `queued message is sent and marked SENT`() = runTest {
         val (store, gateway, service) = fixture()
         val created = assertIs<SendResult.Created>(service.send(listOf(peer), "hi", selfAddress = self))
         val worker = SendWorker(store, gateway, clock = { 2_000L })
@@ -35,7 +36,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `self is never a recipient`() {
+    fun `self is never a recipient`() = runTest {
         val (store, gateway, service) = fixture()
         service.send(listOf(peer), "hi", selfAddress = self)
         SendWorker(store, gateway, clock = { 2_000L }).drain()
@@ -44,7 +45,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `nothing is sent without the SMS role`() {
+    fun `nothing is sent without the SMS role`() = runTest {
         val (store, gateway, service) = fixture()
         gateway.hasDefaultSmsRole = false
         service.send(listOf(peer), "hi", selfAddress = self)
@@ -56,7 +57,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `nothing is sent without a subscription`() {
+    fun `nothing is sent without a subscription`() = runTest {
         val (store, gateway, service) = fixture()
         gateway.subscription = null
         service.send(listOf(peer), "hi", selfAddress = self)
@@ -68,7 +69,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `permanent failure marks FAILED and is not retried`() {
+    fun `permanent failure marks FAILED and is not retried`() = runTest {
         val (store, gateway, service) = fixture()
         val created = assertIs<SendResult.Created>(service.send(listOf(peer), "hi", selfAddress = self))
         gateway.resultByMessageId[created.message.id] =
@@ -86,7 +87,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `retryable failure requeues with backoff and does not retry immediately`() {
+    fun `retryable failure requeues with backoff and does not retry immediately`() = runTest {
         val (store, gateway, service) = fixture()
         val created = assertIs<SendResult.Created>(service.send(listOf(peer), "hi", selfAddress = self))
         gateway.resultByMessageId[created.message.id] =
@@ -115,7 +116,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `retryable failure eventually expires instead of looping forever`() {
+    fun `retryable failure eventually expires instead of looping forever`() = runTest {
         val (store, gateway, service) = fixture()
         val created = assertIs<SendResult.Created>(service.send(listOf(peer), "hi", selfAddress = self))
         gateway.resultByMessageId[created.message.id] =
@@ -136,7 +137,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `backoff grows exponentially and is capped`() {
+    fun `backoff grows exponentially and is capped`() = runTest {
         val worker = SendWorker(
             InMemoryStore(),
             FakeTelephonyGateway(),
@@ -151,7 +152,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `messages are sent in creation order`() {
+    fun `messages are sent in creation order`() = runTest {
         val (store, gateway, service) = fixture()
         var now = 1_000L
         val svc = MessageService(store, clock = { now })
@@ -167,7 +168,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `mms carries attachments and recipients`() {
+    fun `mms carries attachments and recipients`() = runTest {
         val (store, gateway, service) = fixture()
         val other = "+15559990000"
         service.send(
@@ -185,7 +186,7 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `message without a resolvable conversation is skipped not crashed`() {
+    fun `message without a resolvable conversation is skipped not crashed`() = runTest {
         val (store, gateway, _) = fixture()
         // Insert a message pointing at a conversation that does not exist.
         store.insertMessage(

@@ -18,49 +18,49 @@ interface RoostStore {
 
     // --- conversations -------------------------------------------------------
 
-    fun conversationByKey(participantKey: String): Conversation?
+    suspend fun conversationByKey(participantKey: String): Conversation?
 
-    fun conversationById(id: String): Conversation?
+    suspend fun conversationById(id: String): Conversation?
 
     /**
      * Finds the conversation for a participant set, creating it if absent.
      * Must be atomic: concurrent callers for the same key get the same row.
      */
-    fun findOrCreateConversation(
+    suspend fun findOrCreateConversation(
         participantKey: String,
         addresses: List<String>,
         now: Long,
     ): Conversation
 
-    fun updateConversation(conversation: Conversation)
+    suspend fun updateConversation(conversation: Conversation)
 
-    fun conversations(limit: Int, cursor: String?): List<Conversation>
+    suspend fun conversations(limit: Int, cursor: String?): List<Conversation>
 
     // --- messages ------------------------------------------------------------
 
     /** Allocates the next seq for a conversation and returns it. Atomic. */
-    fun nextSeq(conversationId: String): Long
+    suspend fun nextSeq(conversationId: String): Long
 
     /**
      * Inserts a message. Returns the existing row when an idempotency key or
      * provider id collides, so callers can safely retry.
      */
-    fun insertMessage(message: Message): Message
+    suspend fun insertMessage(message: Message): Message
 
-    fun messageById(id: String): Message?
+    suspend fun messageById(id: String): Message?
 
-    fun messageByIdempotencyKey(conversationId: String, key: String): Message?
+    suspend fun messageByIdempotencyKey(conversationId: String, key: String): Message?
 
-    fun messageByProviderId(conversationId: String, providerId: String): Message?
+    suspend fun messageByProviderId(conversationId: String, providerId: String): Message?
 
-    fun updateMessageStatus(
+    suspend fun updateMessageStatus(
         id: String,
         status: MessageStatus,
         errorCode: String?,
         now: Long,
     ): Message?
 
-    fun messages(
+    suspend fun messages(
         conversationId: String,
         limit: Int,
         beforeSeq: Long?,
@@ -71,22 +71,22 @@ interface RoostStore {
      * Messages eligible to send now, oldest first. A message is eligible when it
      * is QUEUED and its backoff has elapsed.
      */
-    fun pendingOutbound(limit: Int, now: Long = System.currentTimeMillis()): List<Message>
+    suspend fun pendingOutbound(limit: Int, now: Long = System.currentTimeMillis()): List<Message>
 
     /** Records a failed attempt: bumps the count and sets the next eligible time. */
-    fun recordAttempt(id: String, nextAttemptAt: Long, now: Long): Message?
+    suspend fun recordAttempt(id: String, nextAttemptAt: Long, now: Long): Message?
 
     // --- attachments ---------------------------------------------------------
 
-    fun insertAttachment(attachment: StoredAttachment)
+    suspend fun insertAttachment(attachment: StoredAttachment)
 
-    fun attachmentsFor(messageId: String): List<StoredAttachment>
+    suspend fun attachmentsFor(messageId: String): List<StoredAttachment>
 
     // --- helpers -------------------------------------------------------------
 
-    fun countMessages(conversationId: String): Int
+    suspend fun countMessages(conversationId: String): Int
 
-    fun conversationOf(messageId: String): Conversation?
+    suspend fun conversationOf(messageId: String): Conversation?
 }
 
 /** Convenience for building a new outbound message with sane defaults. */
