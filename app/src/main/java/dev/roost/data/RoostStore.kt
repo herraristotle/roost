@@ -67,8 +67,14 @@ interface RoostStore {
         afterSeq: Long?,
     ): List<Message>
 
-    /** Every message still in a non-terminal outbound state, oldest first. */
-    fun pendingOutbound(limit: Int): List<Message>
+    /**
+     * Messages eligible to send now, oldest first. A message is eligible when it
+     * is QUEUED and its backoff has elapsed.
+     */
+    fun pendingOutbound(limit: Int, now: Long = System.currentTimeMillis()): List<Message>
+
+    /** Records a failed attempt: bumps the count and sets the next eligible time. */
+    fun recordAttempt(id: String, nextAttemptAt: Long, now: Long): Message?
 
     // --- attachments ---------------------------------------------------------
 

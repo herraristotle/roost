@@ -121,10 +121,22 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
         .sortedBy { it.seq }
         .take(limit)
 
-    override fun pendingOutbound(limit: Int): List<Message> = messages.values
-        .filter { it.status == MessageStatus.QUEUED }
+    override fun pendingOutbound(limit: Int, now: Long): List<Message> = messages.values
+        .filter { it.status == MessageStatus.QUEUED && it.nextAttemptAt <= now }
         .sortedWith(compareBy<Message> { it.createdAt }.thenBy { it.seq })
         .take(limit)
+
+    override fun recordAttempt(id: String, nextAttemptAt: Long, now: Long): Message? =
+        synchronized(messages) {
+            val current = messages[id] ?: return null
+            val updated = current.copy(
+                attempts = current.attempts + 1,
+                nextAttemptAt = nextAttemptAt,
+                updatedAt = now,
+            )
+            messages[id] = updated
+            updated
+        }
 
     override fun insertAttachment(attachment: StoredAttachment) {
         attachments.getOrPut(attachment.messageId) { mutableListOf() }.add(attachment)

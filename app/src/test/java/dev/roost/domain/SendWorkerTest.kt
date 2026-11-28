@@ -86,22 +86,68 @@ class SendWorkerTest {
     }
 
     @Test
-    fun `retryable failure returns the message to the queue`() {
+    fun `retryable failure requeues with backoff and does not retry immediately`() {
         val (store, gateway, service) = fixture()
         val created = assertIs<SendResult.Created>(service.send(listOf(peer), "hi", selfAddress = self))
         gateway.resultByMessageId[created.message.id] =
             TelephonyResult.Failure("MMS_ERROR_RETRY", retryable = true)
 
-        val worker = SendWorker(store, gateway, clock = { 2_000L })
-        worker.drain()
+        var now = 10_000L
+        val worker = SendWorker(store, gateway, clock = { now })
+        val first = worker.drain()
 
-        assertEquals(MessageStatus.QUEUED, store.messageById(created.message.id)?.status)
+        assertEquals(1, first.retrying)
+        val after = store.messageById(created.message.id)!!
+        assertEquals(MessageStatus.QUEUED, after.status)
+        assertEquals(1, after.attempts)
+        assertTrue(after.nextAttemptAt > now, "backoff must be in the future")
 
-        // Clearing the injected failure lets the next drain succeed.
+        // Draining before the backoff elapses must not attempt again.
+        val blocked = worker.drain()
+        assertEquals(0, blocked.attempted)
+
+        // After the backoff, with the failure cleared, it succeeds.
         gateway.resultByMessageId.clear()
+        now = after.nextAttemptAt
         val second = worker.drain()
         assertEquals(1, second.sent)
         assertEquals(MessageStatus.SENT, store.messageById(created.message.id)?.status)
+    }
+
+    @Test
+    fun `retryable failure eventually expires instead of looping forever`() {
+        val (store, gateway, service) = fixture()
+        val created = assertIs<SendResult.Created>(service.send(listOf(peer), "hi", selfAddress = self))
+        gateway.resultByMessageId[created.message.id] =
+            TelephonyResult.Failure("MMS_ERROR_RETRY", retryable = true)
+
+        var now = 1_000L
+        val worker = SendWorker(store, gateway, clock = { now }, maxAttempts = 3)
+        repeat(5) {
+            worker.drain()
+            now = store.messageById(created.message.id)?.nextAttemptAt ?: now
+            now += 1 // step past the backoff
+        }
+
+        val final = store.messageById(created.message.id)!!
+        assertEquals(MessageStatus.EXPIRED, final.status)
+        assertEquals("MMS_ERROR_RETRY", final.errorCode)
+        assertEquals(2, final.attempts, "expires when the attempt budget is reached")
+    }
+
+    @Test
+    fun `backoff grows exponentially and is capped`() {
+        val worker = SendWorker(
+            InMemoryStore(),
+            FakeTelephonyGateway(),
+            baseBackoffMs = 1_000L,
+            maxBackoffMs = 8_000L,
+        )
+        assertEquals(1_000L, worker.backoffFor(1))
+        assertEquals(2_000L, worker.backoffFor(2))
+        assertEquals(4_000L, worker.backoffFor(3))
+        assertEquals(8_000L, worker.backoffFor(4))
+        assertEquals(8_000L, worker.backoffFor(50), "must not overflow or exceed the cap")
     }
 
     @Test

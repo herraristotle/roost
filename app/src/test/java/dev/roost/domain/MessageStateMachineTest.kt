@@ -76,9 +76,18 @@ class MessageStateMachineTest {
     }
 
     @Test
-    fun `nothing returns to queued by transition`() {
-        for (from in MessageStatus.entries) {
-            if (from == MessageStatus.QUEUED) continue
+    fun `a retryable failure returns to the queue`() {
+        assertTrue(MessageStateMachine.canTransition(MessageStatus.SENDING, MessageStatus.QUEUED))
+    }
+
+    @Test
+    fun `terminal states never return to the queue`() {
+        for (from in listOf(
+            MessageStatus.DELIVERED,
+            MessageStatus.RECEIVED,
+            MessageStatus.FAILED,
+            MessageStatus.EXPIRED,
+        )) {
             assertTrue(
                 !MessageStateMachine.canTransition(from, MessageStatus.QUEUED),
                 "$from -> QUEUED must be rejected",

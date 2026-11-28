@@ -53,13 +53,17 @@ object MessageStateMachine {
     fun canTransition(from: MessageStatus, to: MessageStatus): Boolean = when {
         from == to -> true
         from.isTerminal -> false
-        to == MessageStatus.QUEUED -> false // nothing re-enters the queue by transition
+        // A retryable failure legitimately returns the message to the queue.
+        // Terminal states are already excluded above, so DELIVERED/RECEIVED/
+        // FAILED/EXPIRED can never come back this way.
+        to == MessageStatus.QUEUED && from == MessageStatus.SENDING -> true
         from == MessageStatus.QUEUED && to == MessageStatus.SENDING -> true
         from == MessageStatus.QUEUED && to == MessageStatus.EXPIRED -> true
         from == MessageStatus.QUEUED && to == MessageStatus.FAILED -> true
         from == MessageStatus.SENDING && to == MessageStatus.SENT -> true
         from == MessageStatus.SENDING && to == MessageStatus.FAILED -> true
         from == MessageStatus.SENDING && to == MessageStatus.EXPIRED -> true
+        from == MessageStatus.SENDING && to == MessageStatus.QUEUED -> true // retry
         from == MessageStatus.SENT && to == MessageStatus.DELIVERED -> true
         from == MessageStatus.SENT && to == MessageStatus.FAILED -> true
         // Delivery report arriving before our own SENT callback: accept it.

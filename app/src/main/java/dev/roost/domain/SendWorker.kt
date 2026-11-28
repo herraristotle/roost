@@ -8,17 +8,26 @@ import dev.roost.data.RoostStore
  * Deliberately synchronous and single-threaded: the modem is a serial resource,
  * and a second concurrent send cannot help. Callers drive it (a worker in
  * production, directly in tests).
+ *
+ * Retry policy: a retryable failure re-queues the message with exponential
+ * backoff, up to [maxAttempts]. Beyond that the message becomes EXPIRED — it is
+ * never left looping, and it is never silently dropped.
  */
 class SendWorker(
     private val store: RoostStore,
     private val telephony: TelephonyGateway,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val maxAttempts: Int = 5,
+    private val baseBackoffMs: Long = 30_000L,
+    private val maxBackoffMs: Long = 60 * 60 * 1000L,
 ) {
 
     data class Report(
         val attempted: Int,
         val sent: Int,
         val failed: Int,
+        val retrying: Int,
+        val expired: Int,
         val skipped: Int,
     )
 
@@ -26,15 +35,18 @@ class SendWorker(
         if (!telephony.isDefaultSmsApp()) {
             // Without the role we cannot send. Leave everything queued rather
             // than burning retry budget.
-            return Report(0, 0, 0, 0)
+            return Report(0, 0, 0, 0, 0, 0)
         }
         val subscription = telephony.activeSubscription()
-            ?: return Report(0, 0, 0, 0)
+            ?: return Report(0, 0, 0, 0, 0, 0)
 
+        val now = clock()
         val self = subscription.phoneNumber
-        val pending = store.pendingOutbound(limit)
+        val pending = store.pendingOutbound(limit, now)
         var sent = 0
         var failed = 0
+        var retrying = 0
+        var expired = 0
         var skipped = 0
 
         for (message in pending) {
@@ -51,7 +63,7 @@ class SendWorker(
 
             // Claim before touching the radio: a crash mid-send leaves a SENDING
             // row to reconcile rather than a QUEUED row that gets sent twice.
-            store.updateMessageStatus(message.id, MessageStatus.SENDING, null, clock())
+            store.updateMessageStatus(message.id, MessageStatus.SENDING, null, now)
 
             val result = when (message.kind) {
                 MessageKind.SMS -> telephony.sendSms(
@@ -77,19 +89,54 @@ class SendWorker(
 
             when (result) {
                 is TelephonyResult.Success -> {
-                    store.updateMessageStatus(message.id, MessageStatus.SENT, null, clock())
+                    store.updateMessageStatus(message.id, MessageStatus.SENT, null, now)
                     sent++
                 }
 
                 is TelephonyResult.Failure -> {
-                    val status = if (result.retryable) MessageStatus.QUEUED else MessageStatus.FAILED
-                    store.updateMessageStatus(message.id, status, result.code, clock())
-                    failed++
+                    val attemptsAfter = message.attempts + 1
+                    when {
+                        !result.retryable -> {
+                            store.updateMessageStatus(message.id, MessageStatus.FAILED, result.code, now)
+                            failed++
+                        }
+
+                        attemptsAfter >= maxAttempts -> {
+                            // Out of budget: stop, but record why so the UI can
+                            // offer an explicit retry.
+                            store.updateMessageStatus(message.id, MessageStatus.EXPIRED, result.code, now)
+                            expired++
+                        }
+
+                        else -> {
+                            store.recordAttempt(
+                                id = message.id,
+                                nextAttemptAt = now + backoffFor(attemptsAfter),
+                                now = now,
+                            )
+                            store.updateMessageStatus(message.id, MessageStatus.QUEUED, result.code, now)
+                            retrying++
+                        }
+                    }
                 }
             }
         }
 
-        return Report(attempted = pending.size, sent = sent, failed = failed, skipped = skipped)
+        return Report(
+            attempted = pending.size,
+            sent = sent,
+            failed = failed,
+            retrying = retrying,
+            expired = expired,
+            skipped = skipped,
+        )
+    }
+
+    /** Exponential backoff, capped. attempts is 1-based. */
+    internal fun backoffFor(attempts: Int): Long {
+        val shift = (attempts - 1).coerceIn(0, 20)
+        val raw = baseBackoffMs shl shift
+        return if (raw <= 0 || raw > maxBackoffMs) maxBackoffMs else raw
     }
 
     /** Everyone in the conversation except us. */
@@ -100,8 +147,8 @@ class SendWorker(
     }
 
     /**
-     * Only attachments with bytes on disk can be sent. Parts that were omitted
-     * at receive time were never downloaded, so they cannot be forwarded.
+     * Only attachments with bytes on disk can be sent. Parts omitted at receive
+     * time were never downloaded, so they cannot be forwarded.
      */
     private fun StoredAttachment.toSendAttachment(): Attachment? {
         val path = localPath ?: return null

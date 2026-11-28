@@ -28,6 +28,10 @@ data class Message(
     val providerId: String?,
     val createdAt: Long,
     val updatedAt: Long,
+    /** Number of send attempts made. Bounded by the worker's maxAttempts. */
+    val attempts: Int = 0,
+    /** Earliest time the worker may try again (backoff). */
+    val nextAttemptAt: Long = 0,
 )
 
 /** A message plus its attachments, as returned by a read. */
