@@ -1,6 +1,7 @@
 package dev.roost.data
 
-import dev.roost.data.db.AtomicDao
+import dev.roost.data.db.StoreTx
+import androidx.room.withTransaction
 import dev.roost.data.db.AttachmentDao
 import dev.roost.data.db.AttachmentEntity
 import dev.roost.data.db.ConversationDao
@@ -26,7 +27,7 @@ class RoomStore(database: RoostDatabase) : RoostStore {
     private val conversations: ConversationDao = database.conversationDao()
     private val messages: MessageDao = database.messageDao()
     private val attachments: AttachmentDao = database.attachmentDao()
-    private val atomic: AtomicDao = database.atomicDao()
+    private val db: RoostDatabase = database
 
     override fun conversationByKey(participantKey: String): Conversation? =
         conversations.byParticipantKey(participantKey)?.toDomain()
@@ -49,7 +50,9 @@ class RoomStore(database: RoostDatabase) : RoostStore {
             unreadCount = 0,
             archived = false,
         )
-        return atomic.findOrCreateConversation(candidate).toDomain()
+        return db.withTransaction {
+            StoreTx.findOrCreateConversation(conversations, candidate)
+        }.toDomain()
     }
 
     override fun updateConversation(conversation: Conversation) {
@@ -82,10 +85,14 @@ class RoomStore(database: RoostDatabase) : RoostStore {
         }
         // seq is allocated inside the transaction so concurrent inserts cannot
         // collide on (conversation_id, seq).
-        val inserted = atomic.allocateSeqAndInsert(
-            entity = message.toEntity(seq = 0),
-            unreadDelta = if (message.direction == Direction.IN) 1 else 0,
-        )
+        val inserted = db.withTransaction {
+            StoreTx.allocateSeqAndInsert(
+                conversationDao = conversations,
+                messageDao = messages,
+                entity = message.toEntity(seq = 0),
+                unreadDelta = if (message.direction == Direction.IN) 1 else 0,
+            )
+        }
         return inserted.toDomain()
     }
 

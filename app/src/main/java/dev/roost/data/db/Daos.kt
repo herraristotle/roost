@@ -145,34 +145,38 @@ interface AttachmentDao {
 }
 
 /**
- * Atomic operations. Room runs each of these in a single transaction, which is
- * what makes seq allocation and find-or-create safe under concurrency.
+ * Transactional operations. Room only allows annotated methods on a @Dao, so the
+ * accessors live in [StoreTx], which is constructed from the concrete DAOs.
  */
-@Dao
-abstract class AtomicDao {
+object StoreTx {
 
-    abstract fun conversationDao(): ConversationDao
-    abstract fun messageDao(): MessageDao
-
-    /** Allocates the next seq for a conversation and inserts the message with it. */
-    @Transaction
-    open fun allocateSeqAndInsert(entity: MessageEntity, unreadDelta: Int): MessageEntity {
-        val next = (messageDao().maxSeq(entity.conversationId) ?: 0L) + 1
+    /**
+     * Allocates the next seq for a conversation and inserts the message with it.
+     * The caller must run this inside [RoostDatabase.withTransaction].
+     */
+    fun allocateSeqAndInsert(
+        conversationDao: ConversationDao,
+        messageDao: MessageDao,
+        entity: MessageEntity,
+        unreadDelta: Int,
+    ): MessageEntity {
+        val next = (messageDao.maxSeq(entity.conversationId) ?: 0L) + 1
         val withSeq = entity.copy(seq = next)
-        messageDao().insert(withSeq)
-        conversationDao().bump(withSeq.conversationId, next, withSeq.createdAt, unreadDelta)
+        messageDao.insert(withSeq)
+        conversationDao.bump(withSeq.conversationId, next, withSeq.createdAt, unreadDelta)
         return withSeq
     }
 
     /**
      * Returns the existing conversation for a participant key or creates it.
-     * Safe under the unique index: if a racing writer wins, the loser reads back
-     * the winner's row instead of throwing.
+     * Relies on the unique index; a racing writer's row wins and is read back.
      */
-    @Transaction
-    open fun findOrCreateConversation(candidate: ConversationEntity): ConversationEntity {
-        conversationDao().byParticipantKey(candidate.participantKey)?.let { return it }
-        conversationDao().insert(candidate)
-        return conversationDao().byParticipantKey(candidate.participantKey) ?: candidate
+    fun findOrCreateConversation(
+        conversationDao: ConversationDao,
+        candidate: ConversationEntity,
+    ): ConversationEntity {
+        conversationDao.byParticipantKey(candidate.participantKey)?.let { return it }
+        conversationDao.insert(candidate)
+        return conversationDao.byParticipantKey(candidate.participantKey) ?: candidate
     }
 }

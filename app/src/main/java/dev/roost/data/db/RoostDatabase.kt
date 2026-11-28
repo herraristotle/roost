@@ -16,5 +16,4 @@ abstract class RoostDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao
     abstract fun messageDao(): MessageDao
     abstract fun attachmentDao(): AttachmentDao
-    abstract fun atomicDao(): AtomicDao
 }
