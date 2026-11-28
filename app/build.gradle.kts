@@ -8,7 +8,9 @@ plugins {
 
 android {
     namespace = "dev.roost"
-    compileSdk = 34
+    // compileSdk is independent of targetSdk: compile against a recent SDK,
+    // but keep targetSdk 33 so the Android 15 FGS restrictions do not apply.
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "dev.roost"
