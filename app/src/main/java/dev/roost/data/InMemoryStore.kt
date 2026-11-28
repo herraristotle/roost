@@ -1,0 +1,141 @@
+package dev.roost.data
+
+import dev.roost.domain.Conversation
+import dev.roost.domain.Direction
+import dev.roost.domain.Message
+import dev.roost.domain.MessageStatus
+import dev.roost.domain.StoredAttachment
+import dev.roost.domain.Ulid
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * In-memory implementation of [RoostStore], used by unit tests and by the
+ * loopback mode of the app.
+ *
+ * It mirrors the invariants the SQLite implementation must hold: per-conversation
+ * seq allocation is atomic, idempotency keys and provider ids are unique per
+ * conversation, and inserting a duplicate returns the existing row.
+ */
+class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) : RoostStore {
+
+    private val conversations = ConcurrentHashMap<String, Conversation>()
+    private val messages = ConcurrentHashMap<String, Message>()
+    private val seqCounters = ConcurrentHashMap<String, AtomicLong>()
+    private val attachments = ConcurrentHashMap<String, MutableList<StoredAttachment>>()
+
+    override fun conversationByKey(participantKey: String): Conversation? =
+        conversations.values.firstOrNull { it.participantKey == participantKey }
+
+    override fun conversationById(id: String): Conversation? = conversations[id]
+
+    override fun findOrCreateConversation(
+        participantKey: String,
+        addresses: List<String>,
+        now: Long,
+    ): Conversation {
+        // Atomic with respect to concurrent callers for the same key.
+        synchronized(conversations) {
+            conversationByKey(participantKey)?.let { return it }
+            val id = Ulid.generate(now)
+            val created = Conversation(
+                id = id,
+                participantKey = participantKey,
+                addresses = addresses,
+                title = null,
+                lastSeq = 0,
+                lastMessageAt = now,
+                unreadCount = 0,
+                archived = false,
+            )
+            conversations[id] = created
+            seqCounters[id] = AtomicLong(0)
+            return created
+        }
+    }
+
+    override fun updateConversation(conversation: Conversation) {
+        conversations[conversation.id] = conversation
+    }
+
+    override fun conversations(limit: Int, cursor: String?): List<Conversation> =
+        conversations.values
+            .sortedWith(compareByDescending<Conversation> { it.lastMessageAt }.thenByDescending { it.id })
+            .let { list -> if (cursor == null) list else list.filter { it.id < cursor } }
+            .take(limit)
+
+    override fun nextSeq(conversationId: String): Long =
+        seqCounters.getOrPut(conversationId) { AtomicLong(0) }.incrementAndGet()
+
+    override fun insertMessage(message: Message): Message {
+        synchronized(messages) {
+            // Idempotency: same key in the same conversation returns the original.
+            message.idempotencyKey?.let { key ->
+                messageByIdempotencyKey(message.conversationId, key)?.let { return it }
+            }
+            message.providerId?.let { provider ->
+                messageByProviderId(message.conversationId, provider)?.let { return it }
+            }
+            messages[message.id] = message
+            conversations[message.conversationId]?.let { conv ->
+                conversations[conv.id] = conv.copy(
+                    lastSeq = maxOf(conv.lastSeq, message.seq),
+                    lastMessageAt = maxOf(conv.lastMessageAt, message.createdAt),
+                    unreadCount = if (message.direction == Direction.IN) conv.unreadCount + 1 else conv.unreadCount,
+                )
+            }
+            return message
+        }
+    }
+
+    override fun messageById(id: String): Message? = messages[id]
+
+    override fun messageByIdempotencyKey(conversationId: String, key: String): Message? =
+        messages.values.firstOrNull { it.conversationId == conversationId && it.idempotencyKey == key }
+
+    override fun messageByProviderId(conversationId: String, providerId: String): Message? =
+        messages.values.firstOrNull { it.conversationId == conversationId && it.providerId == providerId }
+
+    override fun updateMessageStatus(
+        id: String,
+        status: MessageStatus,
+        errorCode: String?,
+        now: Long,
+    ): Message? = synchronized(messages) {
+        val current = messages[id] ?: return null
+        val next = dev.roost.domain.MessageStateMachine.applyTolerant(current.status, status)
+        val updated = current.copy(status = next, errorCode = errorCode, updatedAt = now)
+        messages[id] = updated
+        updated
+    }
+
+    override fun messages(
+        conversationId: String,
+        limit: Int,
+        beforeSeq: Long?,
+        afterSeq: Long?,
+    ): List<Message> = messages.values
+        .filter { it.conversationId == conversationId }
+        .filter { beforeSeq == null || it.seq < beforeSeq }
+        .filter { afterSeq == null || it.seq > afterSeq }
+        .sortedBy { it.seq }
+        .take(limit)
+
+    override fun pendingOutbound(limit: Int): List<Message> = messages.values
+        .filter { it.status == MessageStatus.QUEUED }
+        .sortedWith(compareBy<Message> { it.createdAt }.thenBy { it.seq })
+        .take(limit)
+
+    override fun insertAttachment(attachment: StoredAttachment) {
+        attachments.getOrPut(attachment.messageId) { mutableListOf() }.add(attachment)
+    }
+
+    override fun attachmentsFor(messageId: String): List<StoredAttachment> =
+        attachments[messageId]?.toList() ?: emptyList()
+
+    override fun countMessages(conversationId: String): Int =
+        messages.values.count { it.conversationId == conversationId }
+
+    override fun conversationOf(messageId: String): Conversation? =
+        messages[messageId]?.let { conversations[it.conversationId] }
+}
