@@ -6,6 +6,8 @@ reach it only over a private Tailscale tailnet.
 
 Working name — rename freely.
 
+[![CI](https://github.com/herraristotle/roost/actions/workflows/ci.yml/badge.svg)](https://github.com/herraristotle/roost/actions/workflows/ci.yml)
+
 > **Status:** Phase 0–2 complete (analysis, MMS reuse study, design). Phase 3 not started.
 > See `docs/`.
 
