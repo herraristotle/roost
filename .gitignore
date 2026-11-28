@@ -1,0 +1,22 @@
+# Logs are read with the GitHub CLI, e.g.:
+#   gh run list --limit 5
+#   gh run view <run-id> --log-failed
+#   gh run view <run-id> --log > run.log
+#   gh run watch <run-id>
+#   gh run download <run-id> -n instrumented-reports -D ./out
+#
+# Artifacts produced by ci.yml: reports, instrumented-reports, logcat (on failure).
+
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+node_modules/
+web/dist/
+*.jks
+*.keystore

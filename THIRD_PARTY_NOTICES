@@ -1,0 +1,45 @@
+Roost
+Copyright 2026 the Roost authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+---
+
+This product includes software developed as part of the Android Open Source
+Project (https://source.android.com/), licensed under the Apache License 2.0.
+
+  app/src/main/java/dev/roost/mms/pdu/  (when added in build Step 4)
+    MMS PDU composition/parsing classes derived from AOSP
+    (frameworks/opt/telephony, packages/services/Mms), originally
+    Copyright (C) 2007-2008 Esmertec AG and the Android Open Source Project.
+    The original copyright headers are preserved in each file.
+
+This product includes code and design derived from android-sms-gateway
+(https://github.com/capcom6/android-sms-gateway), licensed under the
+Apache License 2.0, Copyright (c) 2022 capcom6.
+
+  Specifically: the MMS send orchestration (PDU -> FileProvider ->
+  SmsManager.sendMultimediaMessage), the WAP push notification parser, the
+  content://mms reader and attachment storage, the scoped-token permission
+  vocabulary, and the durable HMAC-signed webhook queue design.
+
+---
+
+NO CODE WAS COPIED FROM THE FOLLOWING PROJECTS. They are acknowledged as
+sources of ideas and design study only:
+
+  LibreSMS (https://github.com/fictus/LibreSMS)
+    No licence file is present in the upstream repository; the README claims
+    MIT but no grant exists. Used for studying the shape of a WAP-209 PDU
+    builder and for evidence that modem access must be serialised.
+
+  httpsms (https://github.com/NdoleStudio/httpsms)
+    Licensed AGPL-3.0. Used for studying the atomic-claim send queue,
+    durable scheduled pacing, expiry/retry semantics, JWT-signed webhook
+    delivery, and the WireMock-plus-device-emulator test harness. All of
+    these were reimplemented from scratch. Its encryption scheme was
+    reviewed and deliberately NOT followed.
+
+  SmsHttpServer (https://github.com/susant123/SmsHttpServer)
+    No licence file is present. Used only as a negative example of on-device
+    server lifecycle.

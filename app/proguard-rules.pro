@@ -1,0 +1,3 @@
+-dontwarn org.slf4j.**
+-keep class net.sqlcipher.** { *; }
+-keep class net.zetetic.** { *; }
