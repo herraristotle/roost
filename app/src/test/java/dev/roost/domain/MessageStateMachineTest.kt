@@ -18,7 +18,7 @@ class MessageStateMachineTest {
     }
 
     @Test
-    fun `terminal states never change`() {
+    fun `terminal states are terminal`() {
         for (terminal in listOf(
             MessageStatus.DELIVERED,
             MessageStatus.RECEIVED,
@@ -26,8 +26,30 @@ class MessageStateMachineTest {
             MessageStatus.EXPIRED,
         )) {
             assertTrue(terminal.isTerminal, "$terminal should be terminal")
+        }
+    }
+
+    @Test
+    fun `a terminal state can only be left by an explicit retry`() {
+        // The single exception: FAILED and EXPIRED may be revived to QUEUED.
+        // Everything else about a terminal state is frozen, which is what stops
+        // a stale callback from rewriting history.
+        for (terminal in listOf(
+            MessageStatus.DELIVERED,
+            MessageStatus.RECEIVED,
+            MessageStatus.FAILED,
+            MessageStatus.EXPIRED,
+        )) {
             for (target in MessageStatus.entries) {
-                if (target != terminal) {
+                if (target == terminal) continue
+                val retry = target == MessageStatus.QUEUED &&
+                    terminal in setOf(MessageStatus.FAILED, MessageStatus.EXPIRED)
+                if (retry) {
+                    assertTrue(
+                        MessageStateMachine.canTransition(terminal, target),
+                        "$terminal -> QUEUED must be allowed for retry",
+                    )
+                } else {
                     assertTrue(
                         !MessageStateMachine.canTransition(terminal, target),
                         "$terminal -> $target must be rejected",

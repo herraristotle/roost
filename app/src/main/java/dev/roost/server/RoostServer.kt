@@ -21,6 +21,7 @@ import java.net.InetSocketAddress
 class RoostServer(
     private val api: RoostApi,
     private val pairing: PairingStore,
+    private val uploads: UploadStore,
     private val jwtSecret: ByteArray,
     private val audience: String,
     private val port: Int = 8443,
@@ -36,7 +37,7 @@ class RoostServer(
         require(jwtSecret.size >= 32) { "JWT secret must be at least 256 bits" }
 
         engine = embeddedServer(CIO, port = port, host = host) {
-            roostModule(api, pairing, jwtSecret, audience)
+            roostModule(api, pairing, uploads, jwtSecret, audience)
         }.also { it.start(wait = false) }
     }
 

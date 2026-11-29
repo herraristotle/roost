@@ -13,6 +13,7 @@ import dev.roost.server.EventBus
 import dev.roost.server.RoostApi
 import dev.roost.server.RoostServer
 import dev.roost.server.SendGuard
+import dev.roost.server.UploadStore
 import dev.roost.server.auth.PairingStore
 import dev.roost.telephony.AndroidCarrierLimits
 import dev.roost.telephony.FakeTelephonyGateway
@@ -70,6 +71,7 @@ val roostModule = module {
     single { SendGuard() }
     single { EventBus() }
     single { PairingStore() }
+    single { UploadStore(File(androidContext().cacheDir, "uploads").apply { mkdirs() }) }
     single { RoostApi(get(), get(), get(), get()) }
     single { Secrets(androidContext()) }
     single {
@@ -78,6 +80,7 @@ val roostModule = module {
             pairing = get(),
             jwtSecret = get<Secrets>().jwtSecret(),
             audience = "roost",
+            uploads = get(),
         )
     }
 }

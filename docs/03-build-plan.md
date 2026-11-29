@@ -113,6 +113,37 @@ delivered with no hardware.
 
 **Verify:** `scripts/run.sh` then a scripted `curl` session in `scripts/smoke.sh`.
 
+**Status: core complete, transport and persistence pending.** What exists and is tested:
+
+- `Jwt` (HS256, hand-rolled, constant-time compare, header compared byte-for-byte so `alg`
+  confusion and `alg=none` are structurally impossible).
+- `PairingStore`: 128-bit single-use codes, 5-minute expiry, and a PENDING → APPROVED step so a
+  shoulder-surfed QR grants nothing on its own.
+- `SendGuard`: per-token sliding limits (30/min, 500/day), attachment caps, short-code and
+  premium-rate refusal, new-recipient confirmation scoped to the token.
+- `EventBus` + `/v1/events`: bounded ring with `Last-Event-ID`; a cursor older than the window gets
+  `409 resync_required` rather than a silent gap.
+- `RoostApi` holds every decision, so it is tested without HTTP; `Routes.kt` is a thin adapter.
+- `RoostServer` refuses to bind to a wildcard address — the API listens on the Tailscale interface.
+
+Decisions taken that differ from the sketch:
+
+- **Refresh tokens are not implemented yet.** The sketch called for rotating refresh bound to the
+  device key. Until it exists, access tokens are the only credential, and revocation is enforced
+  per-request against the pairing store rather than waiting for expiry.
+- **TLS is not terminated in-process yet.** `RoostServer` serves plain HTTP; TLS via
+  `tailscale cert` (or the emulator's self-signed cert) is a wrapper, not a code change.
+- **The send guard's attachment sizes are not yet resolved from uploads.** The endpoint accepts
+  `attachmentIds` but upload storage is not wired, so the guard currently sees no sizes. This is
+  the next thing to close, and it is a real gap: the size cap is not enforced until it is.
+- **Audit log is not written yet.** The guard decides correctly but nothing records the decision.
+- **`/v1/sync`, contacts, settings and OpenAPI are not implemented.**
+
+**Open risk carried forward:** the guard's `knownRecipients` is passed in by the caller and is
+currently always empty at the route, so every first send to a recipient requires confirmation. That
+is fail-safe (it over-asks rather than under-checks) but it is not the intended Tier 0 behaviour, and
+it must be wired to conversation history before this is usable.
+
 ---
 
 ## Step 3 — SMS end to end, real device (your confirmation required)

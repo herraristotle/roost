@@ -18,7 +18,17 @@ class RoostServerTest {
             guard,
             EventBus(),
         )
-        return RoostServer(api, dev.roost.server.auth.PairingStore(), secret, "roost", port)
+        val uploads = UploadStore(
+            java.nio.file.Files.createTempDirectory("roost-test-uploads").toFile(),
+        )
+        return RoostServer(
+            api,
+            dev.roost.server.auth.PairingStore(),
+            uploads,
+            secret,
+            "roost",
+            port,
+        )
     }
 
     @Test

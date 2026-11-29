@@ -44,6 +44,7 @@ data class ProblemBody(
 fun Application.roostModule(
     api: RoostApi,
     pairing: PairingStore,
+    uploads: UploadStore,
     jwtSecret: ByteArray,
     audience: String,
     clock: () -> Long = System::currentTimeMillis,
@@ -187,8 +188,26 @@ fun Application.roostModule(
                 val claims = authenticate(call.request.headers["Authorization"])
                 requireScope(claims, "send")
                 val body = call.receive<RoostApi.SendRequest>()
-                val known = emptySet<String>()
-                val response = api.send(claims.tokenId, selfAddress = null, request = body, knownRecipients = known)
+                // Resolve uploads before the guard runs: its size and count caps
+                // are meaningless if the caller passes an empty list.
+                val resolved = uploads.resolve(body.attachmentIds)
+                if (resolved.size != body.attachmentIds.size) {
+                    call.respond(
+                        HttpStatusCode.BadRequest,
+                        problem(400, "unknown_attachment", "an attachment id could not be resolved"),
+                    )
+                    return@post
+                }
+                // TODO(step-3): knownRecipients must come from conversation
+                // history. Empty is fail-safe (always asks to confirm) but not
+                // the intended Tier 0 behaviour.
+                val response = api.send(
+                    tokenId = claims.tokenId,
+                    selfAddress = null,
+                    request = body,
+                    knownRecipients = emptySet(),
+                    attachments = resolved,
+                )
                 call.respond(HttpStatusCode.Created, response)
             }
         }

@@ -138,15 +138,28 @@ class RoostApi(
         selfAddress: String?,
         request: SendRequest,
         knownRecipients: Set<String>,
+        /**
+         * Attachments resolved from [SendRequest.attachmentIds]. The caller
+         * resolves them before the guard runs, because the guard's size and
+         * count caps are meaningless otherwise.
+         */
+        attachments: List<dev.roost.domain.Attachment> = emptyList(),
     ): SendResponse {
         if (request.recipients.isEmpty()) {
             throw ApiException(400, "invalid_recipients", "at least one recipient is required")
+        }
+        if (request.attachmentIds.size != attachments.size) {
+            throw ApiException(
+                400,
+                "unknown_attachment",
+                "one or more attachment ids could not be resolved",
+            )
         }
 
         val decision = guard.evaluate(
             tokenId = tokenId,
             recipients = request.recipients,
-            attachmentSizes = emptyList(), // resolved below once bytes are known
+            attachmentSizes = attachments.map { it.sizeBytes() },
             knownRecipients = knownRecipients,
         )
         when (decision) {
@@ -182,7 +195,7 @@ class RoostApi(
             recipients = request.recipients,
             body = request.body,
             subject = request.subject,
-            attachments = emptyList(), // attachmentIds resolved by the caller
+            attachments = attachments,
             idempotencyKey = request.idempotencyKey,
             selfAddress = selfAddress,
         )
@@ -271,6 +284,10 @@ class RoostApi(
 /** Attachment ids are opaque; this is the shape the upload endpoint returns. */
 @Serializable
 data class AttachmentRef(val id: String, val contentType: String, val size: Long)
+
+/** Decoded size of an attachment, whether it is in memory or on disk. */
+private fun dev.roost.domain.Attachment.sizeBytes(): Long =
+    bytes?.size?.toLong() ?: path?.let { java.io.File(it).length() } ?: 0L
 
 /** Builds a domain attachment from stored bytes. */
 fun attachmentFrom(id: String, contentType: String, name: String?, bytes: ByteArray): Attachment =
