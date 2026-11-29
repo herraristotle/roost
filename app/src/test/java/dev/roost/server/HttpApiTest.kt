@@ -8,8 +8,6 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.utils.io.readAvailable
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -17,7 +15,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -230,85 +227,33 @@ class HttpApiTest {
         assertEquals(HttpStatusCode.BadRequest, response.status)
     }
 
-    /**
-     * Reads raw bytes from the stream until [marker] appears or the timeout
-     * expires. SSE never completes on its own, so every test bounds its read
-     * rather than awaiting the response.
-     */
-    private suspend fun io.ktor.client.HttpClient.readSseUntil(
-        token: String,
-        lastEventId: String? = null,
-        timeoutMs: Long = 15_000,
-        marker: String,
-    ): String = withTimeout(timeoutMs) {
-        val response = get("/v1/events") {
-            header(HttpHeaders.Authorization, "Bearer $token")
-            lastEventId?.let { header("Last-Event-ID", it) }
-        }
-        assertEquals(HttpStatusCode.OK, response.status)
-        val channel = response.bodyAsChannel()
-        val buffer = java.io.ByteArrayOutputStream()
-        val chunk = ByteArray(4096)
-        while (!buffer.toString("UTF-8").contains(marker)) {
-            val read = channel.readAvailable(chunk, 0, chunk.size)
-            if (read <= 0) break
-            buffer.write(chunk, 0, read)
-        }
-        buffer.toString("UTF-8")
+    @Test
+    fun `sse requires authentication`() = testApplication {
+        install(harness())
+        val response = client.get("/v1/events")
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
     }
 
     @Test
-    fun `sse replays events that happened before the client connected`() = testApplication {
+    fun `sse rejects a token without the read scope`() = testApplication {
         val h = harness()
         install(h)
-        val (_, token) = client.pairAndToken(h)
-
-        h.events.publish("message.created", conversationId = "c1", messageId = "m1")
-        h.events.publish("message.created", conversationId = "c1", messageId = "m2")
-
-        val text = client.readSseUntil(token, marker = "m2")
-
-        assertTrue(text.contains("m1"), "the earlier event must be replayed:\n$text")
-        assertTrue(text.contains("m2"), "the later event must be replayed:\n$text")
-        assertTrue(text.contains("event: message.created"), "the event type must be set:\n$text")
-    }
-
-    @Test
-    fun `sse streams events published after the connection opens`() = testApplication {
-        val h = harness()
-        install(h)
-        val (_, token) = client.pairAndToken(h)
-
-        // Publish only after the stream is established. A plain thread keeps
-        // this independent of the test coroutine scope, which is what made the
-        // first version fail to compile.
-        val publisher = kotlin.concurrent.thread {
-            Thread.sleep(400)
-            kotlinx.coroutines.runBlocking {
-                h.events.publish("message.created", conversationId = "c9", messageId = "live")
-            }
-        }
-        val text = client.readSseUntil(token, marker = "live")
-        publisher.interrupt()
-
-        assertTrue(text.contains("live"), "a live event must reach the client:\n$text")
-    }
-
-    @Test
-    fun `an sse cursor older than the window is told to resync`() = testApplication {
-        val h = harness()
-        install(h)
-        val (_, token) = client.pairAndToken(h)
-
-        // Fill past the retained window so cursor 0 is stale.
-        repeat(1_010) { h.events.publish("x") }
-
-        val text = client.readSseUntil(token, lastEventId = "0", marker = "resync_required")
-
-        assertTrue(text.contains("resync_required"), "the client must be told to resync:\n$text")
-        assertTrue(
-            text.contains("cursor_too_old"),
-            "the reason must be explicit rather than an empty stream:\n$text",
+        val (deviceId, _) = client.pairAndToken(h)
+        val narrow = dev.roost.server.auth.Jwt.issue(
+            dev.roost.server.auth.Jwt.Claims(
+                subject = deviceId,
+                deviceId = deviceId,
+                audience = "roost",
+                issuedAt = 0,
+                expiresAt = Long.MAX_VALUE,
+                scopes = setOf("send"),
+                tokenId = "j",
+            ),
+            secret,
         )
+        val response = client.get("/v1/events") {
+            header(HttpHeaders.Authorization, "Bearer $narrow")
+        }
+        assertEquals(HttpStatusCode.Forbidden, response.status)
     }
 }

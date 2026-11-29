@@ -51,10 +51,19 @@ class RoostServerTest {
     }
 
     @Test
-    fun `an invalid port is refused`() {
+    fun `a negative port is refused`() {
         assertFailsWith<IllegalArgumentException> {
-            server(port = 0).start("100.64.0.1")
+            server(port = -1).start("100.64.0.1")
         }
+    }
+
+    @Test
+    fun `port 0 is accepted so the OS can pick a free one`() {
+        // Used by tests to avoid collisions; the engine resolves it.
+        val s = server(port = 0)
+        s.start("127.0.0.1")
+        assertTrue(s.isRunning)
+        s.stop()
     }
 
     @Test

@@ -288,20 +288,22 @@ fun Application.roostModule(
     }
 }
 
+/**
+ * The `data:` payload for an event. Pure and testable; the SSE session only
+ * adds the framing around it.
+ */
+internal fun sseData(event: EventBus.Event): String = buildString {
+    append('{')
+    append("\"id\":").append(event.id)
+    event.conversationId?.let { append(",\"conversationId\":\"").append(it).append('"') }
+    event.messageId?.let { append(",\"messageId\":\"").append(it).append('"') }
+    append(",\"at\":").append(event.at)
+    append('}')
+}
+
 /** Renders one event as an SSE frame. */
 private suspend fun io.ktor.server.sse.ServerSSESession.sendEvent(event: EventBus.Event) {
-    send(
-        id = event.id.toString(),
-        event = event.type,
-        data = buildString {
-            append('{')
-            append("\"id\":").append(event.id)
-            event.conversationId?.let { append(",\"conversationId\":\"").append(it).append('"') }
-            event.messageId?.let { append(",\"messageId\":\"").append(it).append('"') }
-            append(",\"at\":").append(event.at)
-            append('}')
-        },
-    )
+    send(id = event.id.toString(), event = event.type, data = sseData(event))
 }
 
 @Serializable
