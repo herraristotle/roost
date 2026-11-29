@@ -133,16 +133,18 @@ Decisions taken that differ from the sketch:
   per-request against the pairing store rather than waiting for expiry.
 - **TLS is not terminated in-process yet.** `RoostServer` serves plain HTTP; TLS via
   `tailscale cert` (or the emulator's self-signed cert) is a wrapper, not a code change.
-- **The send guard's attachment sizes are not yet resolved from uploads.** The endpoint accepts
-  `attachmentIds` but upload storage is not wired, so the guard currently sees no sizes. This is
-  the next thing to close, and it is a real gap: the size cap is not enforced until it is.
+- **Uploads are wired.** `UploadStore` holds them with a 24-hour TTL sweep; the send route resolves
+  ids before the guard runs, and an unresolvable id is a `400` rather than a quietly smaller
+  message. The 5 MB and 10-attachment caps are therefore actually enforced.
 - **Audit log is not written yet.** The guard decides correctly but nothing records the decision.
 - **`/v1/sync`, contacts, settings and OpenAPI are not implemented.**
 
-**Open risk carried forward:** the guard's `knownRecipients` is passed in by the caller and is
-currently always empty at the route, so every first send to a recipient requires confirmation. That
-is fail-safe (it over-asks rather than under-checks) but it is not the intended Tier 0 behaviour, and
-it must be wired to conversation history before this is usable.
+**Tier 0 is wired.** `knownAddresses` reads participants from conversation history in both stores,
+and the send route passes it to the guard, so a recipient you have exchanged messages with needs no
+confirmation. Both stores satisfy it through the shared contract.
+
+**Still open:** no TLS in-process, no refresh tokens, no audit log, no `/v1/sync`, no contacts or
+settings, and no OpenAPI document.
 
 ---
 

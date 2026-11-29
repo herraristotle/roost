@@ -7,6 +7,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.http.HttpHeaders
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
@@ -54,6 +56,26 @@ fun Application.roostModule(
         json(Json { ignoreUnknownKeys = true; explicitNulls = false })
     }
     install(SSE)
+    // Every failure must be problem+json. Without this, an ApiException escapes
+    // as a 500 with a stack trace, which is both unhelpful and a leak.
+    install(StatusPages) {
+        exception<RoostApi.ApiException> { call, cause ->
+            val status = HttpStatusCode.fromValue(cause.status)
+            cause.retryAfterSeconds?.let { call.response.header(HttpHeaders.RetryAfter, it.toString()) }
+            call.respond(status, problem(cause.status, cause.code, cause.message ?: "error"))
+        }
+        exception<Throwable> { call, cause ->
+            // Log the type, never the payload: bodies contain message content.
+            call.application.environment.log.error("unhandled failure: ${cause::class.simpleName}")
+            call.respond(
+                HttpStatusCode.InternalServerError,
+                problem(500, "internal_error", "the request could not be completed"),
+            )
+        }
+        status(HttpStatusCode.NotFound) { call, status ->
+            call.respond(status, problem(404, "not_found", "no such endpoint"))
+        }
+    }
 
     fun problem(status: Int, code: String, title: String, detail: String? = null) = ProblemBody(
         type = "https://roost.dev/problems/$code",
@@ -87,7 +109,7 @@ fun Application.roostModule(
 
     routing {
         get("/v1/device/health") {
-            call.respond(mapOf("status" to "ok"))
+            call.respond(StatusResponse("ok"))
         }
 
         route("/v1/pair") {
@@ -102,10 +124,10 @@ fun Application.roostModule(
 
                     is PairingStore.ClaimResult.Pending -> call.respond(
                         HttpStatusCode.Accepted,
-                        mapOf(
-                            "status" to "pending_approval",
-                            "deviceId" to result.deviceId,
-                            "message" to "approve this device on the phone to finish pairing",
+                        PairPendingResponse(
+                            status = "pending_approval",
+                            deviceId = result.deviceId,
+                            message = "approve this device on the phone to finish pairing",
                         ),
                     )
                 }
@@ -125,7 +147,7 @@ fun Application.roostModule(
                         )
 
                     is PairingStore.ApprovalResult.Approved -> call.respond(
-                        mapOf("deviceId" to result.device.id, "status" to "approved"),
+                        DeviceStatusResponse(deviceId = result.device.id, status = "approved"),
                     )
                 }
             }
@@ -153,7 +175,9 @@ fun Application.roostModule(
                     scopes = setOf("read", "send", "admin"),
                     tokenId = java.util.UUID.randomUUID().toString(),
                 )
-                call.respond(mapOf("token" to Jwt.issue(claims, jwtSecret), "expiresAt" to claims.expiresAt))
+                call.respond(
+                    TokenResponse(token = Jwt.issue(claims, jwtSecret), expiresAt = claims.expiresAt),
+                )
             }
 
             post("/revoke") {
@@ -161,7 +185,7 @@ fun Application.roostModule(
                 requireScope(claims, "admin")
                 val body = call.receive<RevokeRequest>()
                 pairing.revoke(body.deviceId, clock())
-                call.respond(mapOf("status" to "revoked"))
+                call.respond(StatusResponse("revoked"))
             }
         }
 
@@ -213,7 +237,7 @@ fun Application.roostModule(
             val claims = authenticate(call.request.headers["Authorization"])
             requireScope(claims, "send")
             api.retry(claims.tokenId, call.parameters["id"]!!)
-            call.respond(mapOf("status" to "queued"))
+            call.respond(StatusResponse("queued"))
         }
 
         // SSE. The client resumes with Last-Event-ID; if the cursor has fallen
@@ -247,6 +271,18 @@ fun Application.roostModule(
         }
     }
 }
+
+@Serializable
+data class StatusResponse(val status: String)
+
+@Serializable
+data class TokenResponse(val token: String, val expiresAt: Long)
+
+@Serializable
+data class PairPendingResponse(val status: String, val deviceId: String, val message: String)
+
+@Serializable
+data class DeviceStatusResponse(val deviceId: String, val status: String)
 
 @Serializable
 data class PairClaim(val code: String, val deviceName: String, val publicKey: String)
