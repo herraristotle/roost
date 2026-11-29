@@ -52,10 +52,13 @@ object MessageStateMachine {
 
     fun canTransition(from: MessageStatus, to: MessageStatus): Boolean = when {
         from == to -> true
+        // A terminal message can only be revived by an explicit retry, and only
+        // FAILED/EXPIRED can be revived. DELIVERED and RECEIVED never can: that
+        // would let a retry send a message that already arrived.
+        from == MessageStatus.FAILED && to == MessageStatus.QUEUED -> true
+        from == MessageStatus.EXPIRED && to == MessageStatus.QUEUED -> true
         from.isTerminal -> false
-        // A retryable failure legitimately returns the message to the queue.
-        // Terminal states are already excluded above, so DELIVERED/RECEIVED/
-        // FAILED/EXPIRED can never come back this way.
+        // A retryable failure returns the message to the queue.
         to == MessageStatus.QUEUED && from == MessageStatus.SENDING -> true
         from == MessageStatus.QUEUED && to == MessageStatus.SENDING -> true
         from == MessageStatus.QUEUED && to == MessageStatus.EXPIRED -> true

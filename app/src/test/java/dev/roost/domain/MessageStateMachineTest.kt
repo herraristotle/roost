@@ -81,17 +81,29 @@ class MessageStateMachineTest {
     }
 
     @Test
-    fun `terminal states never return to the queue`() {
-        for (from in listOf(
-            MessageStatus.DELIVERED,
-            MessageStatus.RECEIVED,
-            MessageStatus.FAILED,
-            MessageStatus.EXPIRED,
-        )) {
+    fun `failed and expired can be revived by an explicit retry`() {
+        assertTrue(MessageStateMachine.canTransition(MessageStatus.FAILED, MessageStatus.QUEUED))
+        assertTrue(MessageStateMachine.canTransition(MessageStatus.EXPIRED, MessageStatus.QUEUED))
+    }
+
+    @Test
+    fun `delivered and received can never return to the queue`() {
+        // Reviving these would let a retry send a message that already arrived.
+        for (from in listOf(MessageStatus.DELIVERED, MessageStatus.RECEIVED)) {
             assertTrue(
                 !MessageStateMachine.canTransition(from, MessageStatus.QUEUED),
                 "$from -> QUEUED must be rejected",
             )
+        }
+    }
+
+    @Test
+    fun `a revived message cannot jump straight to sent`() {
+        // It must go back through the queue and be claimed, so the worker owns
+        // the send rather than a caller asserting an outcome.
+        for (from in listOf(MessageStatus.FAILED, MessageStatus.EXPIRED)) {
+            assertTrue(!MessageStateMachine.canTransition(from, MessageStatus.SENT))
+            assertTrue(!MessageStateMachine.canTransition(from, MessageStatus.DELIVERED))
         }
     }
 }
