@@ -14,7 +14,7 @@ class MessageServiceTest {
     private val peer = "+15551230000"
 
     private fun service(store: InMemoryStore = InMemoryStore(), clock: () -> Long = { 1_000L }) =
-        MessageService(store, clock) to store
+        MessageService(store, InMemoryAttachmentStorage(), clock) to store
 
     @Test
     fun `send creates a queued message with seq 1`() = runTest {

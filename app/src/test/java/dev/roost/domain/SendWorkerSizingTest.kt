@@ -30,7 +30,7 @@ class SendWorkerSizingTest {
     private fun fixture(limits: CarrierLimits = limits(1024 * 1024)): Fixture {
         val store = InMemoryStore()
         val gateway = FakeTelephonyGateway().apply { this.limits = limits }
-        return Fixture(store, gateway, MessageService(store) { 1_000L })
+        return Fixture(store, gateway, MessageService(store, InMemoryAttachmentStorage()) { 1_000L })
     }
 
     @Test

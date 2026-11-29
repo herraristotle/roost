@@ -16,7 +16,7 @@ class SendWorkerTest {
     private fun fixture(): Triple<InMemoryStore, FakeTelephonyGateway, MessageService> {
         val store = InMemoryStore()
         val gateway = FakeTelephonyGateway(subscription = Subscription(1, self))
-        val service = MessageService(store, clock = { 1_000L })
+        val service = MessageService(store, InMemoryAttachmentStorage(), clock = { 1_000L })
         return Triple(store, gateway, service)
     }
 
@@ -155,7 +155,7 @@ class SendWorkerTest {
     fun `messages are sent in creation order`() = runTest {
         val (store, gateway, service) = fixture()
         var now = 1_000L
-        val svc = MessageService(store, clock = { now })
+        val svc = MessageService(store, InMemoryAttachmentStorage(), clock = { now })
         svc.send(listOf(peer), "first", selfAddress = self)
         now = 2_000L
         svc.send(listOf(peer), "second", selfAddress = self)

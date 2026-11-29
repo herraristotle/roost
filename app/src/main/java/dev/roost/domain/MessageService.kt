@@ -23,6 +23,7 @@ sealed interface SendResult {
  */
 class MessageService(
     private val store: RoostStore,
+    private val attachmentStorage: AttachmentStorage,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -72,8 +73,21 @@ class MessageService(
             idempotencyKey = idempotencyKey,
             now = now,
         )
+        // Parts are written to disk before the message row, so a message is
+        // never queued with attachments still missing. A failure here throws and
+        // nothing is queued, which is the correct outcome.
+        val stored = attachments.map { attachmentStorage.store(message.id, attachment) }
+
         val inserted = store.insertMessage(message)
-        return if (inserted.id == message.id) SendResult.Created(inserted) else SendResult.Existing(inserted)
+        if (inserted.id != message.id) {
+            // A concurrent request with the same idempotency key won the insert.
+            // The parts written above belong to a message that will never send;
+            // leaving them would leak storage on every replayed request.
+            stored.forEach { orphan -> runCatching { attachmentStorage.delete(orphan) } }
+            return SendResult.Existing(inserted)
+        }
+        stored.forEach { store.insertAttachment(it) }
+        return SendResult.Created(inserted)
     }
 
     /**
