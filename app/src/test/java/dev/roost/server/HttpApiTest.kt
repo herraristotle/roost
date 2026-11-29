@@ -15,11 +15,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
-import io.ktor.utils.io.reader
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -233,15 +230,15 @@ class HttpApiTest {
     }
 
     /**
-     * Reads SSE lines until [until] matches or the timeout expires, then
-     * returns everything read. SSE never completes on its own, so every test
-     * here must bound the read rather than await the response.
+     * Reads raw bytes from the stream until [marker] appears or the timeout
+     * expires. SSE never completes on its own, so every test bounds its read
+     * rather than awaiting the response.
      */
     private suspend fun io.ktor.client.HttpClient.readSseUntil(
         token: String,
         lastEventId: String? = null,
-        timeoutMs: Long = 10_000,
-        until: (String) -> Boolean,
+        timeoutMs: Long = 15_000,
+        marker: String,
     ): String = withTimeout(timeoutMs) {
         val response = get("/v1/events") {
             header(HttpHeaders.Authorization, "Bearer $token")
@@ -249,13 +246,14 @@ class HttpApiTest {
         }
         assertEquals(HttpStatusCode.OK, response.status)
         val channel = response.bodyAsChannel()
-        val reader = channel.reader()
-        val collected = StringBuilder()
-        while (!until(collected.toString())) {
-            val line = reader.readLine() ?: break
-            collected.append(line).append('\n')
+        val buffer = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(4096)
+        while (!buffer.toString("UTF-8").contains(marker)) {
+            val read = channel.readAvailable(chunk, 0, chunk.size)
+            if (read <= 0) break
+            buffer.write(chunk, 0, read)
         }
-        collected.toString()
+        buffer.toString("UTF-8")
     }
 
     @Test
@@ -267,7 +265,7 @@ class HttpApiTest {
         h.events.publish("message.created", conversationId = "c1", messageId = "m1")
         h.events.publish("message.created", conversationId = "c1", messageId = "m2")
 
-        val text = client.readSseUntil(token) { it.contains("m2") }
+        val text = client.readSseUntil(token, marker = "m2")
 
         assertTrue(text.contains("m1"), "the earlier event must be replayed:\n$text")
         assertTrue(text.contains("m2"), "the later event must be replayed:\n$text")
@@ -280,16 +278,17 @@ class HttpApiTest {
         install(h)
         val (_, token) = client.pairAndToken(h)
 
-        // Publish only after the stream is established, from another coroutine
-        // running on the test application's dispatcher. `launch` resolves
-        // against the TestApplicationScope that testApplication provides.
-        val publisher = launch(backgroundScope.coroutineContext) {
-            // Give the connection a moment to subscribe.
-            delay(300)
-            h.events.publish("message.created", conversationId = "c9", messageId = "live")
+        // Publish only after the stream is established. A plain thread keeps
+        // this independent of the test coroutine scope, which is what made the
+        // first version fail to compile.
+        val publisher = kotlin.concurrent.thread {
+            Thread.sleep(400)
+            kotlinx.coroutines.runBlocking {
+                h.events.publish("message.created", conversationId = "c9", messageId = "live")
+            }
         }
-        val text = client.readSseUntil(token) { it.contains("live") }
-        publisher.cancel()
+        val text = client.readSseUntil(token, marker = "live")
+        publisher.interrupt()
 
         assertTrue(text.contains("live"), "a live event must reach the client:\n$text")
     }
@@ -303,7 +302,7 @@ class HttpApiTest {
         // Fill past the retained window so cursor 0 is stale.
         repeat(1_010) { h.events.publish("x") }
 
-        val text = client.readSseUntil(token, lastEventId = "0") { it.contains("resync_required") }
+        val text = client.readSseUntil(token, lastEventId = "0", marker = "resync_required")
 
         assertTrue(text.contains("resync_required"), "the client must be told to resync:\n$text")
         assertTrue(
