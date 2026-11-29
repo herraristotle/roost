@@ -1,12 +1,14 @@
 package dev.roost.data
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.roost.data.db.DatabaseFactory
+import dev.roost.data.db.RoostDatabase
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
-import kotlinx.coroutines.test.runTest
 import org.junit.runner.RunWith
 
 /**
@@ -18,27 +20,31 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class RoomStoreContractTest {
 
-    private lateinit var database: dev.roost.data.db.RoostDatabase
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private lateinit var database: RoostDatabase
     private lateinit var store: RoomStore
 
     @Before
     fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.deleteDatabase(DB_NAME)
         // Fixed key for tests only. Production uses a Keystore-wrapped key.
         val key = ByteArray(32) { it.toByte() }
-        database = DatabaseFactory.open(context, "contract-test.db", key)
+        database = DatabaseFactory.open(context, DB_NAME, key)
         store = RoomStore(database)
     }
 
     @After
     fun tearDown() {
         database.close()
-        ApplicationProvider.getApplicationContext<android.content.Context>()
-            .deleteDatabase("contract-test.db")
+        context.deleteDatabase(DB_NAME)
     }
 
     @Test
-    fun satisfiesTheStoreContract() {
+    fun satisfiesTheStoreContract() = runTest {
         StoreContract.run(store)
+    }
+
+    private companion object {
+        const val DB_NAME = "contract-test.db"
     }
 }
