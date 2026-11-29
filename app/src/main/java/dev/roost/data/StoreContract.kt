@@ -136,7 +136,10 @@ object StoreContract {
         val delayed = store.insertMessage(message(c.id, 0, body = "delayed", createdAt = 1_000L))
         store.recordAttempt(delayed.id, nextAttemptAt = 10_000L, now = 1_000L)
 
-        val pending = store.pendingOutbound(limit = 10, now = 5_000L)
+        // Scope to this conversation: earlier checks leave their own queued
+        // messages in the store.
+        val pending = store.pendingOutbound(limit = 100, now = 5_000L)
+            .filter { it.conversationId == c.id }
         eq(listOf(ready.id), pending.map { it.id }, "a message inside its backoff must not be eligible")
     }
 
