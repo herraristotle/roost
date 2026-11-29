@@ -9,11 +9,15 @@ import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.http.HttpHeaders
+import io.ktor.http.content.PartData
+import io.ktor.http.content.forEachPart
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveMultipart
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.sse.ServerSSESession
@@ -214,6 +218,15 @@ fun Application.roostModule(
                 call.respond(api.messagesIn(id, limit, before, after))
             }
 
+            patch("/{id}") {
+                val claims = authenticate(call.request.headers["Authorization"])
+                requireScope(claims, "read")
+                val id = call.parameters["id"]!!
+                val body = call.receive<ConversationPatch>()
+                api.patchConversation(id, body)
+                call.respond(StatusResponse("ok"))
+            }
+
             post("/{id}/messages") {
                 val claims = authenticate(call.request.headers["Authorization"])
                 requireScope(claims, "send")
@@ -237,6 +250,44 @@ fun Application.roostModule(
                 )
                 call.respond(HttpStatusCode.Created, response)
             }
+        }
+
+        // Upload an attachment ahead of a send. Kept separate from the send
+        // request so a large file is not re-sent when a send is retried.
+        post("/v1/attachments") {
+            val claims = authenticate(call.request.headers["Authorization"])
+            requireScope(claims, "send")
+            val multipart = call.receiveMultipart()
+            var ref: AttachmentRef? = null
+            var declaredType: String? = null
+
+            multipart.forEachPart { part ->
+                when (part) {
+                    is PartData.FileItem -> {
+                        if (ref == null) {
+                            val bytes = part.provider().readRemaining().readByteArray()
+                            declaredType = part.contentType?.toString()
+                            ref = uploads.put(
+                                contentType = declaredType ?: "application/octet-stream",
+                                name = part.originalFileName,
+                                bytes = bytes,
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+                part.dispose()
+            }
+
+            val uploaded = ref
+            if (uploaded == null) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    problem(400, "no_file", "a file part is required"),
+                )
+                return@post
+            }
+            call.respond(HttpStatusCode.Created, uploaded)
         }
 
         get("/v1/attachments/{id}") {
@@ -343,6 +394,14 @@ private suspend fun io.ktor.server.sse.ServerSSESession.sendEvent(event: EventBu
 
 @Serializable
 data class StatusResponse(val status: String)
+
+/** Every field is optional: a PATCH sends only what changes. */
+@Serializable
+data class ConversationPatch(
+    val title: String? = null,
+    val archived: Boolean? = null,
+    val read: Boolean? = null,
+)
 
 @Serializable
 data class TokenResponse(val token: String, val expiresAt: Long)

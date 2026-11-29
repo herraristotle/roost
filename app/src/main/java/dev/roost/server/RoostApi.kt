@@ -319,6 +319,30 @@ class RoostApi(
         return attachment.contentType to file.readBytes()
     }
 
+    /**
+     * Applies a partial update.
+     *
+     * `read` is a distinct flag rather than a raw unreadCount because a client
+     * should not be able to set an arbitrary count: "mark read" is the only
+     * operation that means anything, and clearing to zero is unambiguous even if
+     * a message arrived while the request was in flight.
+     */
+    suspend fun patchConversation(conversationId: String, patch: dev.roost.server.ConversationPatch) {
+        val conversation = store.conversationById(conversationId)
+            ?: throw ApiException(404, "not_found", "no such conversation")
+
+        val title = patch.title?.take(120) ?: conversation.title
+        val archived = patch.archived ?: conversation.archived
+        val unread = if (patch.read == true) 0 else conversation.unreadCount
+
+        if (title != conversation.title || archived != conversation.archived || unread != conversation.unreadCount) {
+            store.updateConversation(
+                conversation.copy(title = title, archived = archived, unreadCount = unread),
+            )
+            events.publish("conversation.updated", conversationId = conversationId)
+        }
+    }
+
     suspend fun markRead(conversationId: String) {
         val conversation = store.conversationById(conversationId)
             ?: throw ApiException(404, "not_found", "no such conversation")
