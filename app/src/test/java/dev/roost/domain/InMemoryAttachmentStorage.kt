@@ -4,46 +4,55 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * In-memory attachment storage for JVM tests.
+ * Attachment storage for JVM tests.
  *
- * Mirrors [FileAttachmentStorage]'s contract without touching the filesystem, so
- * the whole domain runs in a unit test.
+ * Writes to a temporary directory rather than a map of byte arrays: the send
+ * path resolves a real file path, so an in-memory-only implementation would let
+ * a bug through (a path that does not exist, a size of zero) that never occurs
+ * in production.
  */
 class InMemoryAttachmentStorage : AttachmentStorage {
 
-    private val blobs = mutableMapOf<String, ByteArray>()
     private val byId = mutableMapOf<String, StoredAttachment>()
 
+    /** Real files, so a resolved path is genuinely readable by the send path. */
+    private val root: File = java.nio.file.Files.createTempDirectory("roost-mem-attach").toFile()
+
     override suspend fun store(messageId: String, attachment: Attachment): StoredAttachment {
-        val bytes = attachment.bytes ?: ByteArray(0)
         val id = Ulid.generate()
-        val key = "$messageId/$id"
-        blobs[key] = bytes
+        val dir = File(root, messageId).apply { mkdirs() }
+        val file = File(dir, id)
+        val bytes = attachment.bytes
+        if (bytes != null) {
+            file.writeBytes(bytes)
+        } else {
+            // Adopt the existing file, matching FileAttachmentStorage.
+            File(attachment.path!!).copyTo(file, overwrite = true)
+        }
         val stored = StoredAttachment(
             id = id,
             messageId = messageId,
             contentType = attachment.contentType,
             name = attachment.name,
-            size = if (attachment.bytes != null) bytes.size.toLong() else 0L,
-            sha256 = sha256(bytes),
-            // A synthetic path so the send path has something to resolve. Tests
-            // that need real bytes use FileAttachmentStorage.
-            localPath = key,
+            size = file.length(),
+            sha256 = sha256(file.readBytes()),
+            localPath = file.absolutePath,
             omitted = false,
         )
         byId[id] = stored
         return stored
     }
 
-    override suspend fun resolve(attachment: StoredAttachment): File? = null
+    override suspend fun resolve(attachment: StoredAttachment): File? =
+        attachment.localPath?.let { File(it).takeIf(File::isFile) }
 
     override suspend fun delete(attachment: StoredAttachment) {
         byId.remove(attachment.id)
-        attachment.localPath?.let { blobs.remove(it) }
+        attachment.localPath?.let { runCatching { File(it).delete() } }
     }
 
     fun bytesOf(attachmentId: String): ByteArray? =
-        byId[attachmentId]?.localPath?.let { blobs[it] }
+        byId[attachmentId]?.localPath?.let { File(it).takeIf(File::isFile)?.readBytes() }
 
     fun count(): Int = byId.size
 
