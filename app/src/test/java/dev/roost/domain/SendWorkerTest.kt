@@ -182,7 +182,8 @@ class SendWorkerTest {
         val mms = gateway.sentMms.single()
         assertEquals(2, mms.recipients.size)
         assertEquals("group", mms.body)
-        assertTrue(mms.attachments.isEmpty(), "bytes-only attachments are not forwardable via path")
+        assertEquals(1, mms.attachments.size, "the part must reach the radio")
+        assertEquals("image/jpeg", mms.attachments.single().contentType)
     }
 
     @Test
