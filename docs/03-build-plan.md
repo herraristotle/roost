@@ -79,6 +79,23 @@ status screen.
 **Verify:** `./gradlew test connectedAndroidTest`; a fake conversation can be created, sent and
 delivered with no hardware.
 
+**Status: complete.** What shipped, and where it differs from the sketch above:
+
+- The store API is `suspend` throughout. Room's `withTransaction` is a suspend function, and a
+  blocking store would have forced `runBlocking` on a Ktor request thread.
+- `seq` is allocated *inside* the insert transaction, not by the caller. The shared contract test
+  caught `InMemoryStore` trusting a caller-supplied `seq`, which is exactly the drift the contract
+  exists to prevent.
+- Retry is a legal `SENDING -> QUEUED` transition with an attempt counter and exponential backoff,
+  and the message becomes `EXPIRED` when the budget runs out. Without the cap, a retryable failure
+  would loop forever.
+- `StoreContract` lives in `main` and runs against both stores: JVM for `InMemoryStore`,
+  instrumented for `RoomStore`.
+- `SqlCipherTest` asserts the file has no plaintext SQLite header, no readable message content, and
+  cannot be opened with the wrong key.
+- Deferred to Step 3: `event_outbox`, `inbound_pending`, `device`, `audit_log` tables, and the
+  Keystore-wrapped key provider (the DB key is injected so it stays testable).
+
 ---
 
 ## Step 2 — On-device server, auth, SSE (runnable)
