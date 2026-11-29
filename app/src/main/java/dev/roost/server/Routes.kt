@@ -267,7 +267,16 @@ fun Application.roostModule(
                 when (part) {
                     is PartData.FileItem -> {
                         if (ref == null) {
-                            val bytes = part.provider().readRemaining().readByteArray()
+                            // Bound the read: an unbounded multipart part would
+                            // let a client exhaust the phone's memory.
+                            val bytes = part.provider().readRemaining(MAX_UPLOAD_BYTES.toLong()).readBytes()
+                            if (bytes.size.toLong() >= MAX_UPLOAD_BYTES) {
+                                call.respond(
+                                    HttpStatusCode.PayloadTooLarge,
+                                    problem(413, "upload_too_large", "attachment exceeds the upload limit"),
+                                )
+                                return@post
+                            }
                             declaredType = part.contentType?.toString()
                             ref = uploads.put(
                                 contentType = declaredType ?: "application/octet-stream",
@@ -393,6 +402,9 @@ internal fun sseData(event: EventBus.Event): String = buildString {
 private suspend fun io.ktor.server.sse.ServerSSESession.sendEvent(event: EventBus.Event) {
     send(id = event.id.toString(), event = event.type, data = sseData(event))
 }
+
+/** Hard cap on a single upload, independent of the per-message MMS cap. */
+internal const val MAX_UPLOAD_BYTES: Int = 20 * 1024 * 1024
 
 @Serializable
 data class StatusResponse(val status: String)
