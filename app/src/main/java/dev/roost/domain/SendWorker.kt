@@ -61,6 +61,33 @@ class SendWorker(
                 continue
             }
 
+            // Refuse an oversized MMS locally, before claiming the message.
+            // The carrier's rejection surfaces as a generic MMS error, so
+            // catching it here is what makes the failure explainable.
+            if (message.kind == MessageKind.MMS) {
+                val limits = telephony.carrierLimits(subscription.subscriptionId)
+                val parts = store.attachmentsFor(message.id)
+                    .filterNot { it.omitted }
+                    .map { MmsSizer.Part(it.contentType, it.size) }
+                val verdict = MmsSizer.check(limits, parts, message.body?.length ?: 0)
+                if (verdict is MmsSizer.Verdict.TooLarge) {
+                    // Permanent: retrying the same bytes cannot succeed.
+                    store.updateMessageStatus(
+                        message.id,
+                        MessageStatus.FAILED,
+                        "MMS_TOO_LARGE",
+                        now,
+                    )
+                    failed++
+                    continue
+                }
+                if (verdict is MmsSizer.Verdict.MmsDisabled) {
+                    store.updateMessageStatus(message.id, MessageStatus.FAILED, "MMS_DISABLED", now)
+                    failed++
+                    continue
+                }
+            }
+
             // Claim before touching the radio: a crash mid-send leaves a SENDING
             // row to reconcile rather than a QUEUED row that gets sent twice.
             store.updateMessageStatus(message.id, MessageStatus.SENDING, null, now)

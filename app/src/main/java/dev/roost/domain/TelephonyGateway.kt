@@ -36,6 +36,13 @@ interface TelephonyGateway {
 
     /** Sends a multimedia message. */
     fun sendMms(request: MmsRequest): TelephonyResult
+
+    /**
+     * The active subscription's MMS limits. Read per send rather than cached at
+     * startup: the SIM can be swapped and the carrier config can be updated
+     * while the app runs.
+     */
+    fun carrierLimits(subscriptionId: Int): CarrierLimits
 }
 
 data class Subscription(val subscriptionId: Int, val phoneNumber: String?)

@@ -1,5 +1,6 @@
 package dev.roost.telephony
 
+import dev.roost.domain.CarrierLimits
 import dev.roost.domain.MmsRequest
 import dev.roost.domain.SmsRequest
 import dev.roost.domain.Subscription
@@ -28,6 +29,14 @@ class FakeTelephonyGateway(
 
     /** Optional per-message-id result, taking precedence over [nextResult]. */
     val resultByMessageId = mutableMapOf<String, TelephonyResult>()
+
+    /**
+     * Limits reported to the domain. Defaults to the AOSP fallback so tests that
+     * do not care about sizing behave as if no carrier config were available.
+     */
+    var limits: CarrierLimits = CarrierLimits.AOSP_DEFAULTS
+
+    override fun carrierLimits(subscriptionId: Int): CarrierLimits = limits
 
     override fun isDefaultSmsApp(): Boolean = hasDefaultSmsRole
 
