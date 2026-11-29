@@ -137,7 +137,11 @@ jobs:
 
       - name: Emulator logcat
         if: failure()
-        run: adb logcat -d > logcat.txt || true
+        # A bare `adb logcat -d` blocks forever if no device is attached, which
+        # silently hangs the whole job and hides the test result.
+        run: |
+          timeout 60 adb logcat -d > logcat.txt 2>&1 || true
+          wc -l logcat.txt || true
 
       - name: Upload logcat
         if: failure()
