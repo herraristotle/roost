@@ -12,6 +12,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
@@ -236,6 +237,17 @@ fun Application.roostModule(
                 )
                 call.respond(HttpStatusCode.Created, response)
             }
+        }
+
+        get("/v1/attachments/{id}") {
+            val claims = authenticate(call.request.headers["Authorization"])
+            requireScope(claims, "read")
+            val found = api.attachmentBytes(call.parameters["id"]!!)
+                ?: throw RoostApi.ApiException(404, "not_found", "no such attachment")
+            call.respondBytes(
+                bytes = found.second,
+                contentType = ContentType.parse(found.first),
+            )
         }
 
         post("/v1/messages/{id}/retry") {

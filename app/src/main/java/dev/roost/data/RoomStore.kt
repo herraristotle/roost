@@ -146,6 +146,9 @@ class RoomStore(database: RoostDatabase) : RoostStore {
         attachments.insert(attachment.toEntity())
     }
 
+    override suspend fun attachmentById(attachmentId: String): StoredAttachment? =
+        attachments.byId(attachmentId)?.toDomain()
+
     override suspend fun attachmentsFor(messageId: String): List<StoredAttachment> =
         attachments.forMessage(messageId).map { it.toDomain() }
 

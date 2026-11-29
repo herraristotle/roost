@@ -89,6 +89,9 @@ interface RoostStore {
 
     suspend fun attachmentsFor(messageId: String): List<StoredAttachment>
 
+    /** A single attachment by id, or null. Used by the download endpoint. */
+    suspend fun attachmentById(attachmentId: String): StoredAttachment?
+
     // --- helpers -------------------------------------------------------------
 
     suspend fun countMessages(conversationId: String): Int

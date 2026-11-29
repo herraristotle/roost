@@ -142,6 +142,9 @@ interface AttachmentDao {
 
     @Query("SELECT * FROM attachment WHERE message_id = :messageId")
     fun forMessage(messageId: String): List<AttachmentEntity>
+
+    @Query("SELECT * FROM attachment WHERE id = :id LIMIT 1")
+    fun byId(id: String): AttachmentEntity?
 }
 
 /**

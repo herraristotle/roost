@@ -239,14 +239,43 @@ class RoostApi(
      */
     suspend fun knownRecipients(): Set<String> = store.knownAddresses()
 
-    suspend fun conversations(limit: Int, cursor: String?): List<dev.roost.domain.Conversation> =
-        store.conversations(limit.coerceIn(1, 200), cursor)
+    /**
+     * Conversation list with a preview of the newest message.
+     *
+     * The preview is computed here rather than stored: a denormalised preview
+     * column is one more thing that can drift from the messages it describes.
+     */
+    suspend fun conversations(limit: Int, cursor: String?): List<ConversationDto> {
+        val page = store.conversations(limit.coerceIn(1, 200), cursor)
+        return page.map { conversation ->
+            val newest = store.messages(conversation.id, limit = 1, beforeSeq = null, afterSeq = null)
+                .lastOrNull()
+            ConversationDto.from(conversation, preview = previewOf(newest))
+        }
+    }
 
-    suspend fun messagesIn(conversationId: String, limit: Int, before: Long?, after: Long?): List<Message> {
+    private fun previewOf(message: Message?): String? {
+        if (message == null) return null
+        val body = message.body?.takeIf { it.isNotBlank() }
+        return when {
+            body != null -> body.take(140)
+            message.kind == dev.roost.domain.MessageKind.MMS -> "Photo"
+            else -> null
+        }
+    }
+
+    suspend fun messagesIn(
+        conversationId: String,
+        limit: Int,
+        before: Long?,
+        after: Long?,
+    ): List<MessageDto> {
         if (store.conversationById(conversationId) == null) {
             throw ApiException(404, "not_found", "no such conversation")
         }
-        return store.messages(conversationId, limit.coerceIn(1, 200), before, after)
+        return store.messages(conversationId, limit.coerceIn(1, 200), before, after).map { message ->
+            MessageDto.from(message, store.attachmentsFor(message.id))
+        }
     }
 
     suspend fun retry(tokenId: String, messageId: String) {
@@ -273,6 +302,21 @@ class RoostApi(
                 "only failed or expired messages can be retried (was ${message.status})",
             )
         }
+    }
+
+    /**
+     * The bytes for an attachment, for a client to render.
+     *
+     * The id is an unguessable ULID, and only attachments belonging to messages
+     * the store knows about are reachable. The response never reveals a
+     * filesystem path.
+     */
+    suspend fun attachmentBytes(attachmentId: String): Pair<String, ByteArray>? {
+        val attachment = store.attachmentById(attachmentId) ?: return null
+        val path = attachment.localPath ?: return null
+        val file = java.io.File(path)
+        if (!file.isFile) return null
+        return attachment.contentType to file.readBytes()
     }
 
     suspend fun markRead(conversationId: String) {

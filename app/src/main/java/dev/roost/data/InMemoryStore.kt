@@ -165,6 +165,9 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
         attachments.getOrPut(attachment.messageId) { mutableListOf() }.add(attachment)
     }
 
+    override suspend fun attachmentById(attachmentId: String): StoredAttachment? =
+        synchronized(attachments) { attachments.values.flatten().firstOrNull { it.id == attachmentId } }
+
     override suspend fun attachmentsFor(messageId: String): List<StoredAttachment> =
         attachments[messageId]?.toList() ?: emptyList()
 
