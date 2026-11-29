@@ -6,6 +6,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
@@ -255,7 +256,9 @@ fun Application.roostModule(
         // 401/403 — StatusPages has nothing left to rewrite. The interceptor runs
         // while the response is still uncommitted, so a refusal is a real status.
         route("/v1/events") {
-            intercept(ApplicationCallPipeline.Plugins) {
+            // Route-scoped interceptor: `call` here is the pipeline's
+            // ApplicationCall, and the response is not yet committed.
+            intercept(ApplicationCallPipeline.Call) {
                 val claims = authenticate(call.request.headers["Authorization"])
                 requireScope(claims, "read")
             }
