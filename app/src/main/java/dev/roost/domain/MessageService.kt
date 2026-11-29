@@ -76,7 +76,7 @@ class MessageService(
         // Parts are written to disk before the message row, so a message is
         // never queued with attachments still missing. A failure here throws and
         // nothing is queued, which is the correct outcome.
-        val stored = attachments.map { attachmentStorage.store(message.id, attachment) }
+        val stored = attachments.map { part -> attachmentStorage.store(message.id, part) }
 
         val inserted = store.insertMessage(message)
         if (inserted.id != message.id) {
