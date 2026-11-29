@@ -40,24 +40,26 @@ class HttpApiTest {
         val uploads: UploadStore,
         val api: RoostApi,
         val store: InMemoryStore,
+        val events: EventBus,
     )
 
     private fun harness(): Harness {
         val store = InMemoryStore()
         val pairing = PairingStore()
         val uploads = UploadStore(Files.createTempDirectory("roost-http").toFile())
+        val events = EventBus()
         val api = RoostApi(
             store,
             MessageService(store, InMemoryAttachmentStorage()),
             SendGuard(),
-            EventBus(),
+            events,
         )
-        return Harness(pairing, uploads, api, store)
+        return Harness(pairing, uploads, api, store, events)
     }
 
     private fun io.ktor.server.testing.ApplicationTestBuilder.install(h: Harness) {
         application {
-            roostModule(h.api, h.pairing, h.uploads, secret, "roost")
+            roostModule(h.api, h.events, h.pairing, h.uploads, secret, "roost")
         }
     }
 

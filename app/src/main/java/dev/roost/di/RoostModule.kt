@@ -77,6 +77,7 @@ val roostModule = module {
     single {
         RoostServer(
             api = get(),
+            events = get(),
             pairing = get(),
             jwtSecret = get<Secrets>().jwtSecret(),
             audience = "roost",

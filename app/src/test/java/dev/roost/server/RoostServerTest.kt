@@ -23,6 +23,7 @@ class RoostServerTest {
         )
         return RoostServer(
             api,
+            EventBus(),
             dev.roost.server.auth.PairingStore(),
             uploads,
             secret,

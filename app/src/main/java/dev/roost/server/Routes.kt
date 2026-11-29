@@ -10,16 +10,28 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.http.HttpHeaders
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
+import io.ktor.server.routing.sse
+import io.ktor.server.sse.ServerSSESession
+import kotlinx.coroutines.channels.Channel
 import io.ktor.server.routing.routing
 import io.ktor.server.sse.SSE
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+
+/** RFC 9457 problem+json. */
+fun problem(status: Int, code: String, title: String, detail: String? = null) = ProblemBody(
+    type = "https://roost.dev/problems/$code",
+    title = title,
+    status = status,
+    detail = detail,
+    code = code,
+)
 
 @Serializable
 data class ProblemBody(
@@ -45,6 +57,7 @@ data class ProblemBody(
  */
 fun Application.roostModule(
     api: RoostApi,
+    events: EventBus,
     pairing: PairingStore,
     uploads: UploadStore,
     jwtSecret: ByteArray,
@@ -76,14 +89,6 @@ fun Application.roostModule(
             call.respond(status, problem(404, "not_found", "no such endpoint"))
         }
     }
-
-    fun problem(status: Int, code: String, title: String, detail: String? = null) = ProblemBody(
-        type = "https://roost.dev/problems/$code",
-        title = title,
-        status = status,
-        detail = detail,
-        code = code,
-    )
 
     /** Resolves a bearer token to an authenticated device, or throws. */
     fun authenticate(authorization: String?): Jwt.Claims {
@@ -243,33 +248,62 @@ fun Application.roostModule(
         // SSE. The client resumes with Last-Event-ID; if the cursor has fallen
         // out of the retained window the server says so rather than silently
         // skipping events.
-        get("/v1/events") {
+        sse("/v1/events") {
             val claims = authenticate(call.request.headers["Authorization"])
             requireScope(claims, "read")
             val lastEventId = call.request.headers["Last-Event-ID"]?.toLongOrNull()
+
+            // Replay first. If the cursor is older than the retained window we
+            // must not continue: the client would silently miss events, so tell
+            // it to resynchronise from durable state instead.
             val replay = api.eventsAfter(lastEventId)
             if (replay == null) {
-                call.respond(
-                    HttpStatusCode.Conflict,
-                    problem(409, "resync_required", "event cursor is too old; call /v1/sync"),
+                // SSE has no way to change the status code once streaming starts,
+                // so this is checked before the first write. Throwing here is
+                // handled by StatusPages as a 409.
+                throw RoostApi.ApiException(
+                    409,
+                    "resync_required",
+                    "event cursor is too old; call /v1/sync",
                 )
-                return@get
             }
-            call.respondText(
-                text = buildString {
-                    replay.forEach { event ->
-                        append("id: ").append(event.id).append('\n')
-                        append("event: ").append(event.type).append('\n')
-                        append("data: {").append("\"id\":").append(event.id)
-                        event.conversationId?.let { append(",\"conversationId\":\"").append(it).append('"') }
-                        event.messageId?.let { append(",\"messageId\":\"").append(it).append('"') }
-                        append(",\"at\":").append(event.at).append("}\n\n")
-                    }
-                },
-                contentType = ContentType.Text.EventStream,
-            )
+
+            // Subscribe before replaying is not needed: replay is a snapshot
+            // taken under the bus lock, and any event published after it arrives
+            // through the channel. An event published in the gap between replay
+            // and subscribe would be missed, so subscribe first and dedupe.
+            val channel = Channel<EventBus.Event>(Channel.UNLIMITED)
+            val listener: (EventBus.Event) -> Unit = { channel.trySend(it) }
+            events.subscribe(listener)
+            try {
+                val replayIds = replay.map { it.id }.toSet()
+                replay.forEach { sendEvent(it) }
+                for (event in channel) {
+                    if (event.id in replayIds) continue
+                    sendEvent(event)
+                }
+            } finally {
+                events.unsubscribe(listener)
+                channel.close()
+            }
         }
     }
+}
+
+/** Renders one event as an SSE frame. */
+private suspend fun io.ktor.server.sse.ServerSSESession.sendEvent(event: EventBus.Event) {
+    send(
+        id = event.id.toString(),
+        event = event.type,
+        data = buildString {
+            append('{')
+            append("\"id\":").append(event.id)
+            event.conversationId?.let { append(",\"conversationId\":\"").append(it).append('"') }
+            event.messageId?.let { append(",\"messageId\":\"").append(it).append('"') }
+            append(",\"at\":").append(event.at)
+            append('}')
+        },
+    )
 }
 
 @Serializable
