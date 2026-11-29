@@ -101,8 +101,10 @@ class MessageServiceTest {
         val (svc, store) = service()
         val first = svc.receive("+15551230000", "hi", providerId = "sms-42", selfAddress = self)
         val second = svc.receive("+15551230000", "hi", providerId = "sms-42", selfAddress = self)
-        assertEquals(first?.id, second?.id)
-        assertEquals(1, store.countMessages(first!!.conversationId))
+        assertEquals(first.message.id, second.message.id)
+        assertTrue(first.isNew)
+        assertTrue(!second.isNew, "a re-delivered message must be reported as a duplicate")
+        assertEquals(1, store.countMessages(first.message.conversationId))
     }
 
     @Test
@@ -110,7 +112,7 @@ class MessageServiceTest {
         val (svc, _) = service()
         val out = assertIs<SendResult.Created>(svc.send(listOf(peer), "hi", selfAddress = self))
         val inbound = svc.receive(peer, "hey", providerId = "sms-1", selfAddress = self)
-        assertEquals(out.message.conversationId, inbound?.conversationId)
+        assertEquals(out.message.conversationId, inbound.message.conversationId)
     }
 
     @Test
@@ -118,14 +120,14 @@ class MessageServiceTest {
         val (svc, _) = service()
         val a = svc.receive("+15551110000", "hi", providerId = "sms-1", selfAddress = self)
         val b = svc.receive("+15552220000", "hi", providerId = "sms-2", selfAddress = self)
-        assertNotEquals(a?.conversationId, b?.conversationId)
+        assertNotEquals(a.message.conversationId, b.message.conversationId)
     }
 
     @Test
     fun `seq is monotonic across mixed directions`() = runTest {
         val (svc, _) = service()
         val a = assertIs<SendResult.Created>(svc.send(listOf(peer), "1", selfAddress = self))
-        val b = svc.receive(peer, "2", providerId = "sms-1", selfAddress = self)!!
+        val b = svc.receive(peer, "2", providerId = "sms-1", selfAddress = self).message
         val c = assertIs<SendResult.Created>(svc.send(listOf(peer), "3", selfAddress = self))
         assertEquals(listOf(1L, 2L, 3L), listOf(a.message.seq, b.seq, c.message.seq))
         assertTrue(b.seq > a.message.seq && c.message.seq > b.seq)

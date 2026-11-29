@@ -5,7 +5,8 @@ import android.content.Intent
 import android.os.IBinder
 
 /**
- * Required to be eligible for the SMS role (component 4 of 5).
+ * One of the four components required to be eligible for the SMS role
+ * (see docs/01-mms-reuse-study.md §3.1: four, not five).
  * Android binds this for "quick reply" from notifications. Step 3 implements it.
  */
 class RespondViaMessageService : Service() {

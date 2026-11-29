@@ -101,14 +101,18 @@ class MessageService(
         providerId: String,
         selfAddress: String? = null,
         receivedAt: Long = clock(),
-    ): Message? {
+    ): ReceiveOutcome {
         val key = PhoneNumber.participantKey(listOf(sender) + listOfNotNull(selfAddress))
         val conversation = store.findOrCreateConversation(
             participantKey = key,
             addresses = listOf(sender) + listOfNotNull(selfAddress),
             now = receivedAt,
         )
-        store.messageByProviderId(conversation.id, providerId)?.let { return it }
+        store.messageByProviderId(conversation.id, providerId)?.let {
+            // A re-delivered broadcast: report it as a duplicate rather than
+            // letting the caller guess from timestamps.
+            return ReceiveOutcome(it, isNew = false)
+        }
 
         val seq = store.nextSeq(conversation.id)
         val message = Message(
@@ -126,8 +130,11 @@ class MessageService(
             createdAt = receivedAt,
             updatedAt = receivedAt,
         )
-        return store.insertMessage(message)
+        return ReceiveOutcome(store.insertMessage(message), isNew = true)
     }
+
+    /** Result of recording an inbound message. */
+    data class ReceiveOutcome(val message: Message, val isNew: Boolean)
 
     suspend fun conversationMessages(
         conversationId: String,
