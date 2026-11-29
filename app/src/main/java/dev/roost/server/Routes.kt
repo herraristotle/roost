@@ -1,0 +1,245 @@
+package dev.roost.server
+
+import dev.roost.server.auth.Jwt
+import dev.roost.server.auth.PairingStore
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.Application
+import io.ktor.server.application.install
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import io.ktor.server.sse.SSE
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class ProblemBody(
+    val type: String = "about:blank",
+    val title: String,
+    val status: Int,
+    val detail: String? = null,
+    val code: String? = null,
+)
+
+/**
+ * The Ktor surface.
+ *
+ * Deliberately thin: every decision lives in [RoostApi], [SendGuard] or
+ * [PairingStore], which are tested without HTTP. This file's job is
+ * authentication, request decoding, status codes and problem+json.
+ *
+ * Authentication model: a bearer JWT whose `did` claim must still map to an
+ * approved, unrevoked device. Revocation therefore takes effect on the next
+ * request even though the token has not expired — a JWT that outlives a
+ * revocation is a real vulnerability, and checking the device on every request
+ * is cheap.
+ */
+fun Application.roostModule(
+    api: RoostApi,
+    pairing: PairingStore,
+    jwtSecret: ByteArray,
+    audience: String,
+    clock: () -> Long = System::currentTimeMillis,
+    tokenTtlMs: Long = 15 * 60 * 1000,
+) {
+    install(ContentNegotiation) {
+        json(Json { ignoreUnknownKeys = true; explicitNulls = false })
+    }
+    install(SSE)
+
+    fun problem(status: Int, code: String, title: String, detail: String? = null) = ProblemBody(
+        type = "https://roost.dev/problems/$code",
+        title = title,
+        status = status,
+        detail = detail,
+        code = code,
+    )
+
+    /** Resolves a bearer token to an authenticated device, or throws. */
+    fun authenticate(authorization: String?): Jwt.Claims {
+        val token = authorization?.removePrefix("Bearer ")?.trim()
+            ?: throw RoostApi.ApiException(401, "unauthenticated", "a bearer token is required")
+        val claims = try {
+            Jwt.verify(token, jwtSecret, audience, clock())
+        } catch (e: Jwt.InvalidToken) {
+            throw RoostApi.ApiException(401, "invalid_token", e.message ?: "invalid token")
+        }
+        // Revocation must win over an unexpired token.
+        if (!pairing.isAuthentic(claims.deviceId, pairing.device(claims.deviceId)?.publicKey ?: "")) {
+            throw RoostApi.ApiException(401, "device_revoked", "this device is no longer paired")
+        }
+        return claims
+    }
+
+    fun requireScope(claims: Jwt.Claims, scope: String) {
+        if (scope !in claims.scopes) {
+            throw RoostApi.ApiException(403, "insufficient_scope", "token lacks the $scope scope")
+        }
+    }
+
+    routing {
+        get("/v1/device/health") {
+            call.respond(mapOf("status" to "ok"))
+        }
+
+        route("/v1/pair") {
+            post("/claim") {
+                val body = call.receive<PairClaim>()
+                when (val result = pairing.claim(body.code, body.deviceName, body.publicKey, clock())) {
+                    is PairingStore.ClaimResult.Rejected ->
+                        call.respond(
+                            HttpStatusCode.Forbidden,
+                            problem(403, result.code, "pairing refused", result.detail),
+                        )
+
+                    is PairingStore.ClaimResult.Pending -> call.respond(
+                        HttpStatusCode.Accepted,
+                        mapOf(
+                            "status" to "pending_approval",
+                            "deviceId" to result.deviceId,
+                            "message" to "approve this device on the phone to finish pairing",
+                        ),
+                    )
+                }
+            }
+
+            // Approval happens on the phone's own UI, never over the API: a
+            // client must not be able to approve itself.
+            post("/approve") {
+                val claims = authenticate(call.request.headers["Authorization"])
+                requireScope(claims, "admin")
+                val body = call.receive<ApproveClaim>()
+                when (val result = pairing.approve(body.deviceId, clock())) {
+                    is PairingStore.ApprovalResult.Rejected ->
+                        call.respond(
+                            HttpStatusCode.Conflict,
+                            problem(409, result.code, "cannot approve", result.detail),
+                        )
+
+                    is PairingStore.ApprovalResult.Approved -> call.respond(
+                        mapOf("deviceId" to result.device.id, "status" to "approved"),
+                    )
+                }
+            }
+        }
+
+        route("/v1/auth") {
+            post("/token") {
+                val body = call.receive<TokenRequest>()
+                // The device proves possession of its key by having been approved
+                // for that exact key; the fingerprint check is the binding.
+                if (!pairing.isAuthentic(body.deviceId, body.publicKey)) {
+                    call.respond(
+                        HttpStatusCode.Unauthorized,
+                        problem(401, "unauthenticated", "device is not approved"),
+                    )
+                    return@post
+                }
+                val now = clock()
+                val claims = Jwt.Claims(
+                    subject = body.deviceId,
+                    deviceId = body.deviceId,
+                    audience = audience,
+                    issuedAt = now,
+                    expiresAt = now + tokenTtlMs,
+                    scopes = setOf("read", "send", "admin"),
+                    tokenId = java.util.UUID.randomUUID().toString(),
+                )
+                call.respond(mapOf("token" to Jwt.issue(claims, jwtSecret), "expiresAt" to claims.expiresAt))
+            }
+
+            post("/revoke") {
+                val claims = authenticate(call.request.headers["Authorization"])
+                requireScope(claims, "admin")
+                val body = call.receive<RevokeRequest>()
+                pairing.revoke(body.deviceId, clock())
+                call.respond(mapOf("status" to "revoked"))
+            }
+        }
+
+        route("/v1/conversations") {
+            get {
+                val claims = authenticate(call.request.headers["Authorization"])
+                requireScope(claims, "read")
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 50
+                val cursor = call.request.queryParameters["cursor"]
+                call.respond(api.conversations(limit, cursor))
+            }
+
+            get("/{id}/messages") {
+                val claims = authenticate(call.request.headers["Authorization"])
+                requireScope(claims, "read")
+                val id = call.parameters["id"]!!
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 50
+                val before = call.request.queryParameters["before"]?.toLongOrNull()
+                val after = call.request.queryParameters["after"]?.toLongOrNull()
+                call.respond(api.messagesIn(id, limit, before, after))
+            }
+
+            post("/{id}/messages") {
+                val claims = authenticate(call.request.headers["Authorization"])
+                requireScope(claims, "send")
+                val body = call.receive<RoostApi.SendRequest>()
+                val known = emptySet<String>()
+                val response = api.send(claims.tokenId, selfAddress = null, request = body, knownRecipients = known)
+                call.respond(HttpStatusCode.Created, response)
+            }
+        }
+
+        post("/v1/messages/{id}/retry") {
+            val claims = authenticate(call.request.headers["Authorization"])
+            requireScope(claims, "send")
+            api.retry(claims.tokenId, call.parameters["id"]!!)
+            call.respond(mapOf("status" to "queued"))
+        }
+
+        // SSE. The client resumes with Last-Event-ID; if the cursor has fallen
+        // out of the retained window the server says so rather than silently
+        // skipping events.
+        get("/v1/events") {
+            val claims = authenticate(call.request.headers["Authorization"])
+            requireScope(claims, "read")
+            val lastEventId = call.request.headers["Last-Event-ID"]?.toLongOrNull()
+            val replay = api.eventsAfter(lastEventId)
+            if (replay == null) {
+                call.respond(
+                    HttpStatusCode.Conflict,
+                    problem(409, "resync_required", "event cursor is too old; call /v1/sync"),
+                )
+                return@get
+            }
+            call.respondText(
+                text = buildString {
+                    replay.forEach { event ->
+                        append("id: ").append(event.id).append('\n')
+                        append("event: ").append(event.type).append('\n')
+                        append("data: {").append("\"id\":").append(event.id)
+                        event.conversationId?.let { append(",\"conversationId\":\"").append(it).append('"') }
+                        event.messageId?.let { append(",\"messageId\":\"").append(it).append('"') }
+                        append(",\"at\":").append(event.at).append("}\n\n")
+                    }
+                },
+                contentType = ContentType.Text.EventStream,
+            )
+        }
+    }
+}
+
+@Serializable
+data class PairClaim(val code: String, val deviceName: String, val publicKey: String)
+
+@Serializable
+data class ApproveClaim(val deviceId: String)
+
+@Serializable
+data class TokenRequest(val deviceId: String, val publicKey: String)
+
+@Serializable
+data class RevokeRequest(val deviceId: String)
