@@ -5,8 +5,6 @@ import dev.roost.server.auth.PairingStore
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
-import io.ktor.server.application.ApplicationCallPipeline
-import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
@@ -255,16 +253,27 @@ fun Application.roostModule(
         // 200 and the headers, so an exception thrown inside it cannot become a
         // 401/403 — StatusPages has nothing left to rewrite. The interceptor runs
         // while the response is still uncommitted, so a refusal is a real status.
-        route("/v1/events") {
-            // Route-scoped interceptor: `call` here is the pipeline's
-            // ApplicationCall, and the response is not yet committed.
-            intercept(ApplicationCallPipeline.Call) {
-                val claims = authenticate(call.request.headers["Authorization"])
-                requireScope(claims, "read")
-            }
-        }
-
         sse("/v1/events") {
+            // Auth here rather than by throwing: an exception would reach
+            // StatusPages only after the response is committed, which is too
+            // late. Responding directly is valid because nothing has been sent
+            // yet — the session commits on the first send().
+            val claims = try {
+                authenticate(call.request.headers["Authorization"])
+            } catch (e: RoostApi.ApiException) {
+                call.respond(
+                    HttpStatusCode.fromValue(e.status),
+                    problem(e.status, e.code, e.message ?: "unauthorized"),
+                )
+                return@sse
+            }
+            if ("read" !in claims.scopes) {
+                call.respond(
+                    HttpStatusCode.Forbidden,
+                    problem(403, "insufficient_scope", "token lacks the read scope"),
+                )
+                return@sse
+            }
             val lastEventId = call.request.headers["Last-Event-ID"]?.toLongOrNull()
 
             // If the cursor is older than the retained window the client would
