@@ -15,8 +15,8 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
-import io.ktor.server.routing.sse
 import io.ktor.server.sse.ServerSSESession
+import io.ktor.server.sse.sse
 import kotlinx.coroutines.channels.Channel
 import io.ktor.server.routing.routing
 import io.ktor.server.sse.SSE
