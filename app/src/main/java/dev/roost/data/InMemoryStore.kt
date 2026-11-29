@@ -85,15 +85,21 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
             message.providerId?.let { provider ->
                 findByProviderIdLocked(message.conversationId, provider)?.let { return it }
             }
-            messages[message.id] = message
-            conversations[message.conversationId]?.let { conv ->
+            // Allocate seq here, exactly as RoomStore does inside its
+            // transaction, so callers cannot supply their own ordering.
+            val seq = (messages.values
+                .filter { it.conversationId == message.conversationId }
+                .maxOfOrNull { it.seq } ?: 0L) + 1
+            val stored = message.copy(seq = seq)
+            messages[stored.id] = stored
+            conversations[stored.conversationId]?.let { conv ->
                 conversations[conv.id] = conv.copy(
-                    lastSeq = maxOf(conv.lastSeq, message.seq),
-                    lastMessageAt = maxOf(conv.lastMessageAt, message.createdAt),
-                    unreadCount = if (message.direction == Direction.IN) conv.unreadCount + 1 else conv.unreadCount,
+                    lastSeq = maxOf(conv.lastSeq, seq),
+                    lastMessageAt = maxOf(conv.lastMessageAt, stored.createdAt),
+                    unreadCount = if (stored.direction == Direction.IN) conv.unreadCount + 1 else conv.unreadCount,
                 )
             }
-            return message
+            return stored
         }
     }
 
