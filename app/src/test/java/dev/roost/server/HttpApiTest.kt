@@ -8,13 +8,18 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import io.ktor.utils.io.readUTF8Line
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -227,20 +232,80 @@ class HttpApiTest {
         assertEquals(HttpStatusCode.BadRequest, response.status)
     }
 
+    /**
+     * Reads SSE lines until [until] matches or the timeout expires, then
+     * returns everything read. SSE never completes on its own, so every test
+     * here must bound the read rather than await the response.
+     */
+    private suspend fun io.ktor.client.HttpClient.readSseUntil(
+        token: String,
+        lastEventId: String? = null,
+        timeoutMs: Long = 10_000,
+        until: (String) -> Boolean,
+    ): String = withTimeout(timeoutMs) {
+        val response = get("/v1/events") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            lastEventId?.let { header("Last-Event-ID", it) }
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val channel = response.bodyAsChannel()
+        val collected = StringBuilder()
+        while (!until(collected.toString())) {
+            val line = channel.readUTF8Line() ?: break
+            collected.append(line).append('\n')
+        }
+        collected.toString()
+    }
+
     @Test
-    fun `an sse cursor older than the window asks for a resync`() = testApplication {
+    fun `sse replays events that happened before the client connected`() = testApplication {
         val h = harness()
         install(h)
         val (_, token) = client.pairAndToken(h)
 
-        // Publish more events than the bus retains, so the cursor is stale.
-        repeat(5) { h.api.eventsAfter(null) }
-        val response = client.get("/v1/events") {
-            header(HttpHeaders.Authorization, "Bearer $token")
-            header("Last-Event-ID", "0")
+        h.events.publish("message.created", conversationId = "c1", messageId = "m1")
+        h.events.publish("message.created", conversationId = "c1", messageId = "m2")
+
+        val text = client.readSseUntil(token) { it.contains("m2") }
+
+        assertTrue(text.contains("m1"), "the earlier event must be replayed:\n$text")
+        assertTrue(text.contains("m2"), "the later event must be replayed:\n$text")
+        assertTrue(text.contains("event: message.created"), "the event type must be set:\n$text")
+    }
+
+    @Test
+    fun `sse streams events published after the connection opens`() = testApplication {
+        val h = harness()
+        install(h)
+        val (_, token) = client.pairAndToken(h)
+
+        // Publish only after the stream is established, from another coroutine.
+        val publisher = launch {
+            // Give the connection a moment to subscribe.
+            delay(300)
+            h.events.publish("message.created", conversationId = "c9", messageId = "live")
         }
-        // With a fresh bus and no events published, cursor 0 is still valid; the
-        // important assertion is that the endpoint authenticates and answers.
-        assertTrue(response.status.value in 200..409)
+        val text = client.readSseUntil(token) { it.contains("live") }
+        publisher.cancel()
+
+        assertTrue(text.contains("live"), "a live event must reach the client:\n$text")
+    }
+
+    @Test
+    fun `an sse cursor older than the window is told to resync`() = testApplication {
+        val h = harness()
+        install(h)
+        val (_, token) = client.pairAndToken(h)
+
+        // Fill past the retained window so cursor 0 is stale.
+        repeat(1_010) { h.events.publish("x") }
+
+        val text = client.readSseUntil(token, lastEventId = "0") { it.contains("resync_required") }
+
+        assertTrue(text.contains("resync_required"), "the client must be told to resync:\n$text")
+        assertTrue(
+            text.contains("cursor_too_old"),
+            "the reason must be explicit rather than an empty stream:\n$text",
+        )
     }
 }

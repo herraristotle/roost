@@ -253,25 +253,23 @@ fun Application.roostModule(
             requireScope(claims, "read")
             val lastEventId = call.request.headers["Last-Event-ID"]?.toLongOrNull()
 
-            // Replay first. If the cursor is older than the retained window we
-            // must not continue: the client would silently miss events, so tell
-            // it to resynchronise from durable state instead.
+            // If the cursor is older than the retained window the client would
+            // silently miss events, so it must resynchronise from durable state.
+            //
+            // This cannot be a 409: SSE commits the response headers before this
+            // block runs, so the status code is already on the wire. The signal
+            // therefore travels as an event, and the stream ends.
             val replay = api.eventsAfter(lastEventId)
             if (replay == null) {
-                // SSE has no way to change the status code once streaming starts,
-                // so this is checked before the first write. Throwing here is
-                // handled by StatusPages as a 409.
-                throw RoostApi.ApiException(
-                    409,
-                    "resync_required",
-                    "event cursor is too old; call /v1/sync",
+                send(
+                    event = "resync_required",
+                    data = """{"reason":"cursor_too_old","latestEventId":${events.latestId()}}""",
                 )
+                return@sse
             }
 
-            // Subscribe before replaying is not needed: replay is a snapshot
-            // taken under the bus lock, and any event published after it arrives
-            // through the channel. An event published in the gap between replay
-            // and subscribe would be missed, so subscribe first and dedupe.
+            // Subscribe before replaying so an event published between the
+            // snapshot and the subscription is not lost; ids are deduped below.
             val channel = Channel<EventBus.Event>(Channel.UNLIMITED)
             val listener: (EventBus.Event) -> Unit = { channel.trySend(it) }
             events.subscribe(listener)
