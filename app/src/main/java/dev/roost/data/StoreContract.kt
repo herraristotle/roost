@@ -79,6 +79,7 @@ object StoreContract {
         attachmentsRoundTrip(store)
         unreadCountTracksInbound(store)
         conversationsPageNewestFirst(store)
+        knownAddressesComeFromHistory(store)
         cascadeDeleteRemovesMessages(store)
     }
 
@@ -201,6 +202,19 @@ object StoreContract {
         val page = store.conversations(limit = 10, cursor = null)
         check(page.isNotEmpty()) { "conversations page must not be empty" }
         eq(b.id, page.first().id, "the most recently active conversation must come first")
+    }
+
+    private suspend fun knownAddressesComeFromHistory(store: RoostStore) {
+        val c = store.findOrCreateConversation(
+            "known",
+            listOf("+15557001", "+15557002", "+15557003"),
+            1_000L,
+        )
+        store.insertMessage(message(c.id, 0, createdAt = 1_000L))
+        val known = store.knownAddresses()
+        check("15557001" in known) { "a conversation participant must be known" }
+        check("15557003" in known) { "every participant must be known, not just the first" }
+        check("19999999" !in known) { "an unseen number must not be known" }
     }
 
     private suspend fun cascadeDeleteRemovesMessages(store: RoostStore) {

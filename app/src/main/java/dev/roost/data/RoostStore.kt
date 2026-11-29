@@ -36,6 +36,13 @@ interface RoostStore {
 
     suspend fun conversations(limit: Int, cursor: String?): List<Conversation>
 
+    /**
+     * Every address that has ever appeared in a conversation with us, digits
+     * only. This is the send guard's Tier 0 set: a recipient we have exchanged
+     * messages with is "known", so messaging them again needs no confirmation.
+     */
+    suspend fun knownAddresses(): Set<String>
+
     // --- messages ------------------------------------------------------------
 
     /** Allocates the next seq for a conversation and returns it. Atomic. */

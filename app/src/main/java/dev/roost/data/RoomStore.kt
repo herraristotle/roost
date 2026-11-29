@@ -71,6 +71,13 @@ class RoomStore(database: RoostDatabase) : RoostStore {
         return conversations.page(limit, cursor, cursorAt).map { it.toDomain() }
     }
 
+    override suspend fun knownAddresses(): Set<String> =
+        conversations.page(limit = 5_000, cursor = null, cursorAt = Long.MAX_VALUE)
+            .flatMap { it.toDomain().addresses }
+            .map { dev.roost.domain.PhoneNumber.digits(it) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
     override suspend fun nextSeq(conversationId: String): Long =
         (messages.maxSeq(conversationId) ?: 0L) + 1
 

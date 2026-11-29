@@ -164,3 +164,38 @@ class RoostApiTest {
         assertEquals(0, f.store.conversationById(sent.conversationId)?.unreadCount)
     }
 }
+
+/**
+ * The Tier 0 behaviour: once you have exchanged a message with someone, sending
+ * to them again must not require a fresh confirmation every time.
+ */
+class KnownRecipientTierTest {
+
+    private val self = "+15550000001"
+    private val peer = "+15551230000"
+
+    @Test
+    fun `a recipient becomes known after one exchange`() = kotlinx.coroutines.test.runTest {
+        val store = dev.roost.data.InMemoryStore()
+        val guard = SendGuard({ 1_000L })
+        val api = RoostApi(
+            store,
+            dev.roost.domain.MessageService(store, dev.roost.domain.InMemoryAttachmentStorage()) { 1_000L },
+            guard,
+            EventBus({ 1_000L }),
+        ) { 1_000L }
+
+        // First contact: needs confirmation.
+        assertFailsWith<RoostApi.ApiException> {
+            api.send("t1", self, RoostApi.SendRequest(listOf(peer), "hi"), api.knownRecipients())
+        }
+
+        // Confirmed send.
+        api.send("t1", self, RoostApi.SendRequest(listOf(peer), "hi", confirm = true), api.knownRecipients())
+
+        // The peer is now in history, so a new token needs no confirmation.
+        assertTrue(peer.filter { it.isDigit() } in api.knownRecipients())
+        val second = api.send("t2", self, RoostApi.SendRequest(listOf(peer), "again"), api.knownRecipients())
+        assertTrue(!second.duplicate)
+    }
+}

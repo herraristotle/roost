@@ -73,6 +73,14 @@ class InMemoryStore(private val clock: () -> Long = System::currentTimeMillis) :
             .let { list -> if (cursor == null) list else list.filter { it.id < cursor } }
             .take(limit)
 
+    override suspend fun knownAddresses(): Set<String> = synchronized(conversations) {
+        conversations.values
+            .flatMap { it.addresses }
+            .map { dev.roost.domain.PhoneNumber.digits(it) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
+
     override suspend fun nextSeq(conversationId: String): Long =
         seqCounters.getOrPut(conversationId) { AtomicLong(0) }.incrementAndGet()
 

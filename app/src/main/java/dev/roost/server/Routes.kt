@@ -198,14 +198,11 @@ fun Application.roostModule(
                     )
                     return@post
                 }
-                // TODO(step-3): knownRecipients must come from conversation
-                // history. Empty is fail-safe (always asks to confirm) but not
-                // the intended Tier 0 behaviour.
                 val response = api.send(
                     tokenId = claims.tokenId,
                     selfAddress = null,
                     request = body,
-                    knownRecipients = emptySet(),
+                    knownRecipients = api.knownRecipients(),
                     attachments = resolved,
                 )
                 call.respond(HttpStatusCode.Created, response)

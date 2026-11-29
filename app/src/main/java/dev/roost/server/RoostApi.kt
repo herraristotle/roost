@@ -232,6 +232,13 @@ class RoostApi(
         }
     }
 
+    /**
+     * Tier 0 of the send guard: addresses we have exchanged messages with.
+     * Read from durable state on every send rather than cached, so a
+     * conversation created a moment ago counts immediately.
+     */
+    suspend fun knownRecipients(): Set<String> = store.knownAddresses()
+
     suspend fun conversations(limit: Int, cursor: String?): List<dev.roost.domain.Conversation> =
         store.conversations(limit.coerceIn(1, 200), cursor)
 
