@@ -61,9 +61,10 @@ class EventBusTest {
     fun `subscribers receive new events and can unsubscribe`() = runTest {
         val bus = EventBus({ 1_000L })
         val seen = mutableListOf<Long>()
-        val unsubscribe = bus.subscribe { seen += it.id }
+        val listener: (EventBus.Event) -> Unit = { seen += it.id }
+        bus.subscribe(listener)
         bus.publish("a")
-        unsubscribe()
+        bus.unsubscribe(listener)
         bus.publish("b")
         assertEquals(1, seen.size)
     }

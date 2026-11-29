@@ -1,0 +1,58 @@
+package dev.roost.server
+
+import kotlin.test.Test
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class RoostServerTest {
+
+    private fun server(
+        secret: ByteArray = ByteArray(32) { 1 },
+        port: Int = 8443,
+    ): RoostServer {
+        val store = dev.roost.data.InMemoryStore()
+        val guard = SendGuard()
+        val api = RoostApi(
+            store,
+            dev.roost.domain.MessageService(store, dev.roost.domain.InMemoryAttachmentStorage()),
+            guard,
+            EventBus(),
+        )
+        return RoostServer(api, dev.roost.server.auth.PairingStore(), secret, "roost", port)
+    }
+
+    @Test
+    fun `binding to a wildcard address is refused`() {
+        // This is the difference between "reachable on my tailnet" and "reachable
+        // from the coffee shop wifi".
+        listOf("0.0.0.0", "::").forEach { host ->
+            assertFailsWith<IllegalArgumentException>("must refuse $host") {
+                server().start(host)
+            }
+        }
+    }
+
+    @Test
+    fun `a short jwt secret is refused`() {
+        assertFailsWith<IllegalArgumentException> {
+            server(secret = ByteArray(16)).start("100.64.0.1")
+        }
+    }
+
+    @Test
+    fun `an invalid port is refused`() {
+        assertFailsWith<IllegalArgumentException> {
+            server(port = 0).start("100.64.0.1")
+        }
+    }
+
+    @Test
+    fun `not running before start and not running after stop`() {
+        val s = server()
+        assertTrue(!s.isRunning)
+        s.start("127.0.0.1")
+        assertTrue(s.isRunning)
+        s.stop()
+        assertTrue(!s.isRunning)
+    }
+}

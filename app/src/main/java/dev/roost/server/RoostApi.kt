@@ -60,19 +60,27 @@ class EventBus(
      *   the caller must resynchronise from durable state instead of assuming
      *   nothing was missed.
      */
-    suspend fun replayAfter(lastEventId: Long): List<Event>? = mutex.withLock {
-        if (ring.isEmpty()) return@withLock emptyList()
-        val oldest = ring.first().id
-        if (lastEventId < oldest - 1) return@withLock null
-        ring.filter { it.id > lastEventId }
+    suspend fun replayAfter(lastEventId: Long): List<Event>? {
+        return mutex.withLock {
+            when {
+                ring.isEmpty() -> emptyList()
+                // The oldest retained id is N; a cursor of N-1 means nothing was
+                // lost. Anything lower means events were evicted.
+                lastEventId < ring.first().id - 1 -> null
+                else -> ring.filter { it.id > lastEventId }
+            }
+        }
     }
 
     /** Current high-water mark, for a client that has no cursor yet. */
     suspend fun latestId(): Long = mutex.withLock { nextId - 1 }
 
-    suspend fun subscribe(listener: (Event) -> Unit): () -> Unit {
+    suspend fun subscribe(listener: (Event) -> Unit) {
         mutex.withLock { subscribers += listener }
-        return { mutex.withLock { subscribers.remove(listener) } }
+    }
+
+    suspend fun unsubscribe(listener: (Event) -> Unit) {
+        mutex.withLock { subscribers.remove(listener) }
     }
 }
 
