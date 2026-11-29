@@ -8,8 +8,6 @@ import dev.roost.domain.TelephonyGateway
 import dev.roost.domain.TelephonyResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * A complete simulated carrier.
@@ -54,8 +52,10 @@ class SimulatedCarrier(
         enum class Kind { SMS, MMS }
     }
 
-    private val mutex = Mutex()
-    private val sent = mutableListOf<SentRecord>()
+    // The gateway interface is synchronous, so this cannot use a coroutine
+    // mutex. A synchronized list is correct here and keeps the record call
+    // non-suspending.
+    private val sent = java.util.Collections.synchronizedList(mutableListOf<SentRecord>())
 
     private val inboundFlow = MutableSharedFlow<Inbound>(extraBufferCapacity = 64)
     private val receiptFlow = MutableSharedFlow<Receipt>(extraBufferCapacity = 64)
@@ -76,9 +76,9 @@ class SimulatedCarrier(
     var failNextMms: Boolean = false
 
     /** Every accepted send, in order. */
-    suspend fun sentMessages(): List<SentRecord> = mutex.withLock { sent.toList() }
+    suspend fun sentMessages(): List<SentRecord> = synchronized(sent) { sent.toList() }
 
-    suspend fun clearSent() = mutex.withLock { sent.clear() }
+    suspend fun clearSent() = synchronized(sent) { sent.clear() }
 
     // --- TelephonyGateway ----------------------------------------------------
 
@@ -160,7 +160,9 @@ class SimulatedCarrier(
         receiptFlow.emit(Receipt(messageId, delivered, errorCode))
     }
 
-    private suspend fun record(r: SentRecord) = mutex.withLock { sent += r }
+    private fun record(r: SentRecord) {
+        sent += r
+    }
 
     private fun dev.roost.domain.Attachment.sizeOrZero(): Int =
         bytes?.size ?: path?.let { java.io.File(it).length().toInt() } ?: 0
