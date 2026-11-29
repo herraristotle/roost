@@ -19,7 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
-import io.ktor.utils.io.readUTF8Line
+import io.ktor.utils.io.reader
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -249,9 +249,10 @@ class HttpApiTest {
         }
         assertEquals(HttpStatusCode.OK, response.status)
         val channel = response.bodyAsChannel()
+        val reader = channel.reader()
         val collected = StringBuilder()
         while (!until(collected.toString())) {
-            val line = channel.readUTF8Line() ?: break
+            val line = reader.readLine() ?: break
             collected.append(line).append('\n')
         }
         collected.toString()
@@ -279,8 +280,10 @@ class HttpApiTest {
         install(h)
         val (_, token) = client.pairAndToken(h)
 
-        // Publish only after the stream is established, from another coroutine.
-        val publisher = launch {
+        // Publish only after the stream is established, from another coroutine
+        // running on the test application's dispatcher. `launch` resolves
+        // against the TestApplicationScope that testApplication provides.
+        val publisher = launch(backgroundScope.coroutineContext) {
             // Give the connection a moment to subscribe.
             delay(300)
             h.events.publish("message.created", conversationId = "c9", messageId = "live")

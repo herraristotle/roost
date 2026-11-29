@@ -59,7 +59,9 @@ class RoostServerTest {
 
     @Test
     fun `not running before start and not running after stop`() {
-        val s = server()
+        // Port 0 lets the OS pick a free port: a fixed port would collide with
+        // whatever else the CI runner is doing.
+        val s = server(port = 0)
         assertTrue(!s.isRunning)
         s.start("127.0.0.1")
         assertTrue(s.isRunning)

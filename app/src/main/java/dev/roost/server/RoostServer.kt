@@ -34,7 +34,8 @@ class RoostServer(
         require(host != "0.0.0.0" && host != "::") {
             "refusing to bind to $host: the API must listen on the Tailscale interface only"
         }
-        require(port in 1..65535) { "invalid port $port" }
+        // 0 asks the OS for a free port, which tests use to avoid collisions.
+        require(port in 0..65535) { "invalid port $port" }
         require(jwtSecret.size >= 32) { "JWT secret must be at least 256 bits" }
 
         engine = embeddedServer(CIO, port = port, host = host) {
