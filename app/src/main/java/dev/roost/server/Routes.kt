@@ -5,6 +5,7 @@ import dev.roost.server.auth.PairingStore
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
@@ -248,9 +249,19 @@ fun Application.roostModule(
         // SSE. The client resumes with Last-Event-ID; if the cursor has fallen
         // out of the retained window the server says so rather than silently
         // skipping events.
+        //
+        // Auth must run BEFORE the SSE block: entering an SSE session commits a
+        // 200 and the headers, so an exception thrown inside it cannot become a
+        // 401/403 — StatusPages has nothing left to rewrite. The interceptor runs
+        // while the response is still uncommitted, so a refusal is a real status.
+        route("/v1/events") {
+            intercept(ApplicationCallPipeline.Plugins) {
+                val claims = authenticate(call.request.headers["Authorization"])
+                requireScope(claims, "read")
+            }
+        }
+
         sse("/v1/events") {
-            val claims = authenticate(call.request.headers["Authorization"])
-            requireScope(claims, "read")
             val lastEventId = call.request.headers["Last-Event-ID"]?.toLongOrNull()
 
             // If the cursor is older than the retained window the client would
